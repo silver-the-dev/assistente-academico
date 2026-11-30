@@ -1,167 +1,133 @@
 import { ExamEvent } from '../types/academic';
 
-/**
- * Format date (YYYY-MM-DD) and time (HH:mm) into Google Calendar ISO format: YYYYMMDDTHHmmssZ
- */
-function toCalendarDateTime(dateStr: string, timeStr: string, durationMinutes = 120): { start: string; end: string } {
-  const [year, month, day] = dateStr.split('-').map(Number);
-  const [hours, minutes] = (timeStr || '19:15').split(':').map(Number);
+const calendarTimeZone = 'America/Sao_Paulo';
 
-  // Consider America/Sao_Paulo (UTC-3 approx)
-  const startDate = new Date(Date.UTC(year, month - 1, day, hours + 3, minutes, 0));
-  const endDate = new Date(startDate.getTime() + durationMinutes * 60 * 1000);
-
-  const format = (d: Date) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-  return {
-    start: format(startDate),
-    end: format(endDate),
-  };
+function calendarTimes(event: ExamEvent) {
+  const allDay = !event.time;
+  const start = allDay ? new Date(event.date + 'T00:00:00Z') : new Date(event.date + 'T' + event.time + ':00-03:00');
+  const duration = allDay ? 1440 : 120;
+  const end = !allDay && event.endTime
+    ? new Date(event.date + 'T' + event.endTime + ':00-03:00')
+    : new Date(start.getTime() + duration * 60_000);
+  return { start, end, allDay };
 }
 
-/**
- * Create a 1-click Google Calendar URL
- */
+function compactDate(date: Date, allDay: boolean) {
+  return allDay ? date.toISOString().slice(0, 10).replaceAll('-', '') : date.toISOString().replace(/[-:]|\.\d{3}/g, '');
+}
+
+function eventDetails(event: ExamEvent) {
+  return [
+    'Disciplina: ' + event.subjectName,
+    'Tipo: ' + event.type,
+    event.weight && 'Peso: ' + event.weight,
+    event.description,
+  ].filter(Boolean).join('\n');
+}
+
 export function createGoogleCalendarUrl(event: ExamEvent): string {
-  const { start, end } = toCalendarDateTime(event.date, event.time);
-  const title = encodeURIComponent(`[FSG - ADS] ${event.title}`);
-  const details = encodeURIComponent(
-    `📚 Disciplina: ${event.subjectName}\n` +
-    `🎯 Tipo: ${event.type}\n` +
-    `⚖️ Peso: ${event.weight}\n` +
-    `📍 Local: ${event.location}\n\n` +
-    `📝 Observações e Conteúdo:\n${event.description}\n\n` +
-    `🤖 Gerado pelo Agente Acadêmico ADS - FSG (Davi Chidem, Guilherme Matte e João)`
-  );
-  const location = encodeURIComponent(event.location || 'FSG Centro Universitário, Caxias do Sul - RS');
-
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${start}/${end}&details=${details}&location=${location}`;
+  const { start, end, allDay } = calendarTimes(event);
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: '[FSG ADS] ' + event.title,
+    dates: compactDate(start, allDay) + '/' + compactDate(end, allDay),
+    details: eventDetails(event),
+    location: event.location,
+    ctz: calendarTimeZone,
+  });
+  return 'https://calendar.google.com/calendar/render?' + params;
 }
 
-/**
- * Generate iCalendar (.ics) string for one or multiple events
- */
+function escapeCalendarText(value: string) {
+  return value.replaceAll('\\', '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/[,;]/g, '\\$&');
+}
+
+function foldCalendarLine(line: string) {
+  const encoder = new TextEncoder();
+  let result = '';
+  let byteLength = 0;
+  for (const character of line) {
+    const size = encoder.encode(character).length;
+    if (byteLength + size > 75) {
+      result += '\r\n ';
+      byteLength = 1;
+    }
+    result += character;
+    byteLength += size;
+  }
+  return result;
+}
+
 export function generateIcsContent(events: ExamEvent[]): string {
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//FSG//Agente Academico ADS//PT-BR',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
-    'X-WR-CALNAME:Calendario Academico ADS FSG',
-    'X-WR-TIMEZONE:America/Sao_Paulo',
-  ];
+  const now = compactDate(new Date(), false);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FSG//Agente Academico ADS//PT-BR', 'CALSCALE:GREGORIAN'];
 
-  events.forEach((event) => {
-    const { start, end } = toCalendarDateTime(event.date, event.time);
-    const now = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-    const cleanDesc = (event.description || '').replace(/\n/g, '\\n');
-
+  for (const event of events) {
+    const { start, end, allDay } = calendarTimes(event);
+    const valueType = allDay ? ';VALUE=DATE' : '';
     lines.push(
       'BEGIN:VEVENT',
-      `UID:fsg-ads-${event.id}-${Date.now()}@fsg.edu.br`,
-      `DTSTAMP:${now}`,
-      `DTSTART:${start}`,
-      `DTEND:${end}`,
-      `SUMMARY:[FSG ADS] ${event.title}`,
-      `DESCRIPTION:Disciplina: ${event.subjectName}\\nTipo: ${event.type}\\nPeso: ${event.weight}\\nConteudo: ${cleanDesc}`,
-      `LOCATION:${event.location || 'FSG Centro Universitário'}`,
-      'STATUS:CONFIRMED',
-      'BEGIN:VALARM',
-      'TRIGGER:-P1D',
-      'ACTION:DISPLAY',
-      `DESCRIPTION:Lembrete: ${event.title} amanha!`,
-      'END:VALARM',
-      'BEGIN:VALARM',
-      'TRIGGER:-P7D',
-      'ACTION:DISPLAY',
-      `DESCRIPTION:Lembrete: ${event.title} em 7 dias!`,
-      'END:VALARM',
-      'END:VEVENT'
+      'UID:' + escapeCalendarText('fsg-ads-' + event.id + '@fsg.edu.br'),
+      'DTSTAMP:' + now,
+      'DTSTART' + valueType + ':' + compactDate(start, allDay),
+      'DTEND' + valueType + ':' + compactDate(end, allDay),
+      'SUMMARY:' + escapeCalendarText('[FSG ADS] ' + event.title),
+      'DESCRIPTION:' + escapeCalendarText(eventDetails(event)),
+      'LOCATION:' + escapeCalendarText(event.location),
     );
-  });
-
-  lines.push('END:VCALENDAR');
-  return lines.join('\r\n');
+    for (const days of [1, 7]) {
+      lines.push('BEGIN:VALARM', 'TRIGGER:-P' + days + 'D', 'ACTION:DISPLAY',
+        'DESCRIPTION:' + escapeCalendarText('Lembrete: ' + event.title), 'END:VALARM');
+    }
+    lines.push('END:VEVENT');
+  }
+  return [...lines.map(foldCalendarLine), 'END:VCALENDAR', ''].join('\r\n');
 }
 
-/**
- * Trigger download of .ics file
- */
-export function downloadIcsFile(events: ExamEvent[], filename = 'calendario-provas-ads-fsg.ics'): void {
-  const content = generateIcsContent(events);
-  const blob = new Blob([content], { type: 'text/calendar;charset=utf-8' });
+export function downloadIcsFile(events: ExamEvent[], filename = 'calendario-academico-fsg.ics'): void {
+  const blob = new Blob([generateIcsContent(events)], { type: 'text/calendar;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', filename);
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/**
- * Generate Google Apps Script code to create reminders in Google Calendar
- */
 export function generateAppsScriptCode(events: ExamEvent[]): string {
-  const eventsJson = JSON.stringify(
-    events.map((e) => ({
-      title: `[FSG ADS] ${e.title}`,
-      date: e.date,
-      time: e.time,
-      location: e.location,
-      description: `Disciplina: ${e.subjectName} | Tipo: ${e.type} | Conteúdo: ${e.description}`,
-    })),
-    null,
-    2
-  );
-
-  return `/**
- * Google Apps Script - Agente Acadêmico ADS FSG
- * Projeto por Davi Chidem, Guilherme Matte e João
- * 
- * Instruções de Uso:
- * 1. Acesse https://script.google.com/ e clique em "Novo Projeto".
- * 2. Cole este código no arquivo Código.gs.
- * 3. Clique em "Salvar" e depois em "Executar" na função criarLembretesFSG.
- * 4. Autorize o acesso ao seu Google Calendar.
- * 5. Pronto! Todos os eventos e lembretes serão adicionados à sua agenda principal.
- */
-
-function criarLembretesFSG() {
-  const calendar = CalendarApp.getDefaultCalendar();
-  const eventos = ${eventsJson};
-  
-  Logger.log('Iniciando sincronização de ' + eventos.length + ' eventos acadêmicos da FSG...');
-  
-  eventos.forEach(function(item) {
-    const dataPartes = item.date.split('-');
-    const horaPartes = item.time.split(':');
-    
-    const ano = parseInt(dataPartes[0]);
-    const mes = parseInt(dataPartes[1]) - 1; // Mês no JS é base 0
-    const dia = parseInt(dataPartes[2]);
-    const hora = parseInt(horaPartes[0]);
-    const minuto = parseInt(horaPartes[1]);
-    
-    const dataInicio = new Date(ano, mes, dia, hora, minuto, 0);
-    const dataFim = new Date(dataInicio.getTime() + (2 * 60 * 60 * 1000)); // 2 horas de duração
-    
-    // Criar o evento no Google Agenda
-    const eventoCriado = calendar.createEvent(item.title, dataInicio, dataFim, {
-      location: item.location,
-      description: item.description + '\\n\\nCriado pelo Agente Acadêmico ADS FSG'
-    });
-    
-    // Configurar lembretes automáticos por e-mail e notificação push
-    eventoCriado.addPopupReminder(1440); // 1 dia antes (24h)
-    eventoCriado.addPopupReminder(10080); // 7 dias antes (1 semana)
-    eventoCriado.addEmailReminder(2880); // 2 dias antes por e-mail
-    
-    Logger.log('Evento criado com sucesso: ' + item.title + ' em ' + dataInicio);
+  const payload = events.map((event) => {
+    const { start, end, allDay } = calendarTimes(event);
+    return {
+      title: '[FSG ADS] ' + event.title,
+      date: event.date,
+      start: start.toISOString(),
+      end: end.toISOString(),
+      allDay,
+      location: event.location,
+      description: eventDetails(event),
+    };
   });
-  
-  Logger.log('Todos os eventos acadêmicos foram adicionados à sua Google Agenda!');
-}
-`;
+  return [
+    'function criarLembretesFSG() {',
+    '  const calendar = CalendarApp.getDefaultCalendar();',
+    '  const events = ' + JSON.stringify(payload, null, 2) + ';',
+    '  for (const item of events) {',
+    '    const start = new Date(item.start);',
+    '    const end = new Date(item.end);',
+    "    const day = Utilities.parseDate(item.date, calendar.getTimeZone(), 'yyyy-MM-dd');",
+    '    const matches = item.allDay ? calendar.getEventsForDay(day) : calendar.getEvents(start, end);',
+    '    if (matches.some(event => event.getTitle() === item.title &&',
+    '        (item.allDay ? event.isAllDayEvent() : event.getStartTime().getTime() === start.getTime()))) continue;',
+    '    const options = { location: item.location, description: item.description };',
+    '    const created = item.allDay',
+    '      ? calendar.createAllDayEvent(item.title, day, options)',
+    '      : calendar.createEvent(item.title, start, end, options);',
+    '    created.addPopupReminder(1440);',
+    '    created.addPopupReminder(10080);',
+    '    created.addEmailReminder(2880);',
+    '  }',
+    '}',
+  ].join('\n');
 }

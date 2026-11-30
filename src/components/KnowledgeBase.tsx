@@ -14,7 +14,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { marked } from 'marked';
+import { renderMarkdown } from '../utils/markdown';
 import { SUBJECTS, TEAM_MEMBERS } from '../data/fsgData';
 import { Subject } from '../types/academic';
 
@@ -382,7 +382,7 @@ export const KnowledgeBase: React.FC<KnowledgeBaseProps> = ({
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 prose prose-invert prose-sm max-w-none text-xs leading-relaxed overflow-x-auto">
                 <div
                   dangerouslySetInnerHTML={{
-                    __html: marked.parse(explanationResult, { breaks: true, gfm: true }) as string,
+                    __html: renderMarkdown(explanationResult),
                   }}
                 />
               </div>

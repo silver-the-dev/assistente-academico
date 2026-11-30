@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   TrendingUp
 } from 'lucide-react';
-import { marked } from 'marked';
+import { renderMarkdown } from '../utils/markdown';
 import { PROMPT_VERSIONS } from '../data/fsgData';
 import { PromptVersion } from '../types/academic';
 
@@ -214,7 +214,7 @@ export const PromptEngineeringLab: React.FC = () => {
           </h2>
         </div>
         <p className="text-xs text-slate-400 mb-4">
-          Modifique o prompt ou envie variações para inspecionar a resposta em tempo real com o modelo Gemini 3.8 Flash e a base de conhecimento de ADS da FSG.
+          Modifique o prompt ou envie variações para inspecionar a resposta em tempo real com o modelo Gemini configurado e a base de conhecimento de ADS da FSG.
         </p>
 
         <div className="space-y-4">
@@ -260,7 +260,7 @@ export const PromptEngineeringLab: React.FC = () => {
               <div 
                 className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs prose prose-invert prose-sm max-w-none leading-relaxed overflow-x-auto shadow-inner"
                 dangerouslySetInnerHTML={{
-                  __html: marked.parse(playgroundOutput, { breaks: true, gfm: true }) as string,
+                  __html: renderMarkdown(playgroundOutput),
                 }}
               />
             </div>

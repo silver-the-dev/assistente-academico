@@ -9,13 +9,14 @@ import {
   CheckCircle2, 
   Clock, 
   MapPin, 
-  AlertTriangle,
   Copy,
   Check,
   Tag,
   ChevronRight
 } from 'lucide-react';
-import { ExamEvent } from '../types/academic';
+import { ACADEMIC_EVENT_TYPES, ExamEvent } from '../types/academic';
+import { academicToday } from '../utils/academicDates';
+import { MaterialImport } from './MaterialImport';
 import { 
   createGoogleCalendarUrl, 
   downloadIcsFile, 
@@ -25,13 +26,15 @@ import { SUBJECTS } from '../data/fsgData';
 
 interface GoogleCalendarSyncProps {
   exams: ExamEvent[];
-  onAddExam: (exam: ExamEvent) => void;
+  onAddExams: (events: ExamEvent[]) => number;
+  onQuizFromMaterial: (subject: string, materialContext: string) => void;
   onNavigateToPlannerWithExam: (subject: string, date: string) => void;
 }
 
 export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
   exams,
-  onAddExam,
+  onAddExams,
+  onQuizFromMaterial,
   onNavigateToPlannerWithExam,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
@@ -43,20 +46,14 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState(SUBJECTS[0].name);
   const [newType, setNewType] = useState<ExamEvent['type']>('Prova A1');
-  const [newDate, setNewDate] = useState('2026-11-20');
-  const [newTime, setNewTime] = useState('19:15');
-  const [newLocation, setNewLocation] = useState('FSG Centro Universitário - Prédio Central');
-  const [newWeight, setNewWeight] = useState('40% da média');
+  const [newDate, setNewDate] = useState('');
+  const [newTime, setNewTime] = useState('');
+  const [newLocation, setNewLocation] = useState('');
+  const [newWeight, setNewWeight] = useState('');
   const [newDescription, setNewDescription] = useState('');
 
-  const calculateDaysLeft = (dateStr: string) => {
-    const today = new Date('2026-11-10'); // Reference local time from metadata
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const target = new Date(y, m - 1, d);
-    const diffTime = target.getTime() - today.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    return diffDays;
-  };
+  const [notice, setNotice] = useState('');
+  const today = academicToday();
 
   const filteredExams = filterType === 'all'
     ? exams
@@ -78,7 +75,8 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
       description: newDescription || `Conteúdo avaliativo da disciplina ${newSubject}.`,
       completed: false,
     };
-    onAddExam(created);
+    const added = onAddExams([created]);
+    setNotice(added ? 'Evento adicionado à agenda.' : 'Este evento já está na agenda.');
     setShowAddModal(false);
     setNewTitle('');
     setNewDescription('');
@@ -114,6 +112,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
           <button
             onClick={() => downloadIcsFile(exams)}
             className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+            disabled={!exams.length}
             title="Baixar todos os eventos no formato padrão iCalendar"
           >
             <Download className="h-4 w-4 text-emerald-400" />
@@ -123,6 +122,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
           <button
             onClick={() => setShowAppsScriptModal(true)}
             className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+            disabled={!exams.length}
             title="Ver código Apps Script para sincronização direta"
           >
             <Code className="h-4 w-4 text-cyan-400" />
@@ -134,23 +134,21 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 flex items-center gap-1.5 transition"
           >
             <Plus className="h-4 w-4" />
-            <span>Adicionar Prova / Trabalho</span>
+            <span>Adicionar evento</span>
           </button>
         </div>
       </div>
 
-      {/* Info notice about rule: não inventar datas */}
-      <div className="bg-indigo-950/40 border border-indigo-500/30 rounded-xl p-3.5 mb-6 text-xs text-indigo-200 flex items-start gap-3">
-        <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-        <div>
-          <strong className="text-white">Diretriz Pedagógica FSG:</strong> O Agente Acadêmico não inventa datas de provas. As avaliações listadas abaixo seguem o calendário oficial do semestre e as datas cadastradas por você. Sincronize com sua conta do Google para receber alertas no smartphone com 7 dias e 24h de antecedência.
-        </div>
-      </div>
+      <MaterialImport onImport={(events) => {
+        setFilterType('all');
+        return onAddExams(events);
+      }} onQuiz={onQuizFromMaterial} />
+      {notice && <p role="status" className="mb-4 text-sm text-indigo-200">{notice}</p>}
 
       {/* Filter Chips */}
       <div className="flex flex-wrap items-center gap-2 mb-6">
         <span className="text-xs text-slate-400 font-medium mr-1">Filtrar por tipo:</span>
-        {['all', 'Prova A1', 'Prova A2', 'Projeto Integrador', 'Substitutiva'].map((type) => (
+        {['all', ...ACADEMIC_EVENT_TYPES].map((type) => (
           <button
             key={type}
             onClick={() => setFilterType(type)}
@@ -160,15 +158,16 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
                 : 'bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800'
             }`}
           >
-            {type === 'all' ? 'Todas as Avaliações' : type}
+            {type === 'all' ? 'Todos os eventos' : type}
           </button>
         ))}
       </div>
 
       {/* Events Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {!filteredExams.length && <p className="text-sm text-slate-400">Nenhum evento nesta lista.</p>}
         {filteredExams.map((event) => {
-          const daysLeft = calculateDaysLeft(event.date);
+          const daysLeft = (Date.parse(event.date) - Date.parse(today)) / 86_400_000;
           const isUrgent = daysLeft <= 14 && daysLeft >= 0;
 
           return (
@@ -223,12 +222,12 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
                   </div>
                   <div className="flex items-center gap-2">
                     <Clock className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{event.time}h · Peso: {event.weight}</span>
+                    <span>{event.time ? [event.time, event.endTime].filter(Boolean).join('–') : 'Dia inteiro'}{event.weight && ' · Peso: ' + event.weight}</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  {event.location && <div className="flex items-center gap-2">
                     <MapPin className="h-3.5 w-3.5 text-slate-400" />
                     <span className="truncate">{event.location}</span>
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Description */}
@@ -239,15 +238,15 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
 
               {/* Action Buttons */}
               <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                <button
+                {daysLeft >= 0 && <button
                   onClick={() => onNavigateToPlannerWithExam(event.subjectName, event.date)}
                   className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1 font-medium transition"
                 >
                   <span>Gerar Plano</span>
                   <ChevronRight className="h-3 w-3" />
-                </button>
+                </button>}
 
-                <div className="flex items-center gap-1.5">
+                <div className="ml-auto flex items-center gap-1.5">
                   <button
                     onClick={() => downloadIcsFile([event], `fsg-${event.id}.ics`)}
                     className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs transition"
@@ -323,10 +322,10 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
       {/* Modal Add Custom Exam */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full shadow-2xl">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl">
             <h3 className="text-base font-bold text-white mb-1 flex items-center gap-2">
               <Plus className="h-4 w-4 text-indigo-400" />
-              Cadastrar Nova Prova ou Trabalho
+              Cadastrar evento acadêmico
             </h3>
             <p className="text-xs text-slate-400 mb-4">
               O evento será adicionado à sua lista local e você poderá sincronizá-lo com a Google Agenda.
@@ -335,7 +334,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
             <form onSubmit={handleAddNewExamSubmit} className="space-y-3.5">
               <div>
                 <label className="text-xs font-medium text-slate-300 block mb-1">
-                  Título da Avaliação
+                  Título do evento
                 </label>
                 <input
                   type="text"
@@ -367,18 +366,14 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
 
                 <div>
                   <label className="text-xs font-medium text-slate-300 block mb-1">
-                    Tipo de Avaliação
+                    Tipo de evento
                   </label>
                   <select
                     value={newType}
-                    onChange={(e) => setNewType(e.target.value as any)}
+                    onChange={(e) => setNewType(e.target.value as ExamEvent['type'])}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="Prova A1">Prova A1</option>
-                    <option value="Prova A2">Prova A2</option>
-                    <option value="Trabalho Prático">Trabalho Prático</option>
-                    <option value="Projeto Integrador">Projeto Integrador</option>
-                    <option value="Substitutiva">Substitutiva</option>
+                    {ACADEMIC_EVENT_TYPES.map((type) => <option key={type}>{type}</option>)}
                   </select>
                 </div>
               </div>
@@ -386,7 +381,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-medium text-slate-300 block mb-1">
-                    Data da Prova
+                    Data do evento
                   </label>
                   <input
                     type="date"
@@ -399,11 +394,10 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
 
                 <div>
                   <label className="text-xs font-medium text-slate-300 block mb-1">
-                    Horário
+                    Horário (opcional)
                   </label>
                   <input
                     type="time"
-                    required
                     value={newTime}
                     onChange={(e) => setNewTime(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"

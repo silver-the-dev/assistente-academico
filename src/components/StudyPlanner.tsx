@@ -14,65 +14,57 @@ import {
   ArrowRight,
   ListChecks
 } from 'lucide-react';
-import { marked } from 'marked';
-import { SUBJECTS, INITIAL_EXAMS } from '../data/fsgData';
+import { renderMarkdown } from '../utils/markdown';
+import { SUBJECTS } from '../data/fsgData';
 import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarUtils';
 import { ExamEvent } from '../types/academic';
+import { academicToday, isAcademicDate } from '../utils/academicDates';
+import { readApi } from '../utils/api';
 
 interface StudyPlannerProps {
   initialSubject?: string;
   initialDate?: string;
+  exams: ExamEvent[];
+  onAddExams: (events: ExamEvent[]) => number;
   onNavigateToCalendar: () => void;
   onNavigateToQuiz: (subject: string) => void;
 }
 
 export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   initialSubject = 'Modelagem e Banco de Dados Relacional',
-  initialDate = '2026-11-20',
+  initialDate = '',
+  exams,
+  onAddExams,
   onNavigateToCalendar,
   onNavigateToQuiz,
 }) => {
   const [selectedSubject, setSelectedSubject] = useState(initialSubject);
   const [examDate, setExamDate] = useState(initialDate);
   const [hoursPerDay, setHoursPerDay] = useState(2);
-  const [difficulties, setDifficulties] = useState('Normalização (3FN), subconsultas SQL e propriedades ACID');
+  const [difficulties, setDifficulties] = useState('');
   const [currentLevel, setCurrentLevel] = useState('Intermediário');
   const [loading, setLoading] = useState(false);
   const [planResult, setPlanResult] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const [planEvent, setPlanEvent] = useState<ExamEvent | null>(null);
+  const [sessions, setSessions] = useState<ExamEvent[]>([]);
+  const [saved, setSaved] = useState(false);
+  const today = academicToday();
 
-  // Quick preset exam scenarios
-  const examPresets = [
-    {
-      label: 'Banco de Dados (20/11)',
-      subject: 'Modelagem e Banco de Dados Relacional',
-      date: '2026-11-20',
-      difficulty: 'Normalização 1FN/2FN/3FN, SQL JOINs e ACID',
-    },
-    {
-      label: 'Lógica e Algoritmos (25/11)',
-      subject: 'Algoritmos e Lógica de Programação',
-      date: '2026-11-25',
-      difficulty: 'Matrizes, funções com parâmetros e laços aninhados',
-    },
-    {
-      label: 'Projeto Backend MVC (02/12)',
-      subject: 'Desenvolvimento Web Backend',
-      date: '2026-12-02',
-      difficulty: 'Autenticação JWT, middlewares Express e CRUD',
-    },
-    {
-      label: 'POO & SOLID (08/12)',
-      subject: 'Programação Orientada a Objetos (POO)',
-      date: '2026-12-08',
-      difficulty: 'Polimorfismo, interfaces e princípios SOLID',
-    },
-  ];
+  const examPresets = exams.filter(({ date }) => date >= today).slice(0, 6);
+  const subjectOptions = [...new Set([...SUBJECTS.map((subject) => subject.name), ...exams.map((event) => event.subjectName), initialSubject])];
+  const subjectDetails = SUBJECTS.find((subject) => subject.name === selectedSubject);
 
   const handleGeneratePlan = async () => {
-    if (!selectedSubject || !examDate) return;
+    if (!selectedSubject || !isAcademicDate(examDate) || examDate < today) {
+      setError('Escolha uma data de prova ou entrega a partir de hoje.');
+      return;
+    }
+    setError('');
     setLoading(true);
     setPlanResult(null);
+    setSaved(false);
 
     try {
       const response = await fetch('/api/study-plan', {
@@ -87,34 +79,38 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Falha ao gerar plano de estudos.');
-      }
-
-      const data = await response.json();
+      const data = await readApi<{ plan: string; sessions: Array<{ date: string; topic: string; activity: string; goal: string }> }>(response);
+      setSessions(data.sessions.map(session => ({
+        id: crypto.randomUUID(),
+        subjectId: subjectDetails?.id ?? 'material',
+        subjectName: selectedSubject,
+        title: session.topic,
+        type: 'Sessão de estudo',
+        date: session.date,
+        time: '',
+        location: '',
+        weight: '',
+        description: session.activity + '\nMeta: ' + session.goal,
+      })));
+      const scheduled = exams.find((event) => event.subjectName === selectedSubject && event.date === examDate);
+      setPlanEvent(scheduled ?? {
+        id: crypto.randomUUID(),
+        title: 'Avaliação ou entrega de ' + selectedSubject,
+        subjectId: subjectDetails?.id ?? 'material',
+        subjectName: selectedSubject,
+        type: 'Atividade',
+        date: examDate,
+        time: '',
+        location: '',
+        weight: '',
+        description: difficulties,
+      });
       setPlanResult(data.plan);
-    } catch (err: any) {
-      console.error(err);
-      setPlanResult(`### ⚠️ Erro ao gerar plano\nNão foi possível conectar ao modelo Gemini. Detalhes: ${err.message}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao gerar plano.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const currentSubjectObj = SUBJECTS.find((s) => s.name === selectedSubject) || SUBJECTS[0];
-
-  // Mock exam object for calendar link
-  const currentExamObj: ExamEvent = {
-    id: `custom-plan-${Date.now()}`,
-    title: `Prova de ${selectedSubject}`,
-    subjectId: currentSubjectObj.id,
-    subjectName: selectedSubject,
-    type: 'Prova A1',
-    date: examDate,
-    time: '19:15',
-    location: 'FSG Centro Universitário - Prédio Central',
-    weight: 'Avaliação Semestral',
-    description: `Plano de estudos focado em: ${difficulties}. Horas diárias: ${hoursPerDay}h.`,
   };
 
   const handleCopyMarkdown = () => {
@@ -141,27 +137,27 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       </div>
 
       {/* Preset Quick Buttons */}
-      <div className="mb-6 bg-slate-900/60 border border-slate-800 rounded-xl p-3.5">
+      {examPresets.length > 0 && <div className="mb-6 bg-slate-900/60 border border-slate-800 rounded-xl p-3.5">
         <span className="text-xs font-medium text-slate-400 block mb-2">
-          ⚡ Atalhos de provas do semestre na FSG:
+          ⚡ Próximos eventos da sua agenda
         </span>
         <div className="flex flex-wrap gap-2">
-          {examPresets.map((preset, idx) => (
+          {examPresets.map((preset) => (
             <button
-              key={idx}
+              key={preset.id}
               onClick={() => {
-                setSelectedSubject(preset.subject);
+                setSelectedSubject(preset.subjectName);
                 setExamDate(preset.date);
-                setDifficulties(preset.difficulty);
+                setDifficulties('');
               }}
               className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600/30 hover:border-indigo-500/50 border border-slate-700 text-slate-200 transition flex items-center gap-1.5"
             >
               <Flame className="h-3.5 w-3.5 text-amber-400" />
-              <span>{preset.label}</span>
+              <span>{preset.title}</span>
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Input Configuration Panel (5 cols) */}
@@ -181,15 +177,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
             >
-              {SUBJECTS.map((s) => (
-                <option key={s.id} value={s.name}>
-                  {s.name} ({s.responsible})
-                </option>
-              ))}
+              {subjectOptions.map((subject) => <option key={subject}>{subject}</option>)}
             </select>
-            <p className="text-[11px] text-slate-400 mt-1">
-              Responsável pelo material: <strong className="text-slate-300">{currentSubjectObj.responsible}</strong>
-            </p>
+            {subjectDetails && <p className="text-[11px] text-slate-400 mt-1">
+              Responsável pelo material: <strong className="text-slate-300">{subjectDetails.responsible}</strong>
+            </p>}
           </div>
 
           {/* Exam Date */}
@@ -199,6 +191,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             </label>
             <input
               type="date"
+              aria-label="Data da prova ou entrega"
+              min={today}
               value={examDate}
               onChange={(e) => setExamDate(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
@@ -270,7 +264,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
 
         {/* Results Area (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
-          {planResult ? (
+          {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+          {planResult && planEvent ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
               {/* Header Actions */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -292,13 +287,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   </button>
 
                   <a
-                    href={createGoogleCalendarUrl(currentExamObj)}
+                    href={createGoogleCalendarUrl(planEvent)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-sm transition"
                   >
                     <Calendar className="h-3.5 w-3.5" />
-                    <span>Google Agenda</span>
+                    <span>Abrir prazo no Google Agenda</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
@@ -308,14 +303,14 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               <div 
                 className="mt-4 prose prose-invert prose-sm max-w-none prose-table:border prose-table:border-slate-800 prose-th:bg-slate-800/80 prose-th:text-indigo-300 prose-th:p-2.5 prose-td:p-2.5 prose-td:border-b prose-td:border-slate-800 leading-relaxed overflow-x-auto"
                 dangerouslySetInnerHTML={{
-                  __html: marked.parse(planResult, { breaks: true, gfm: true }) as string,
+                  __html: renderMarkdown(planResult),
                 }}
               />
 
               {/* Next Steps Buttons */}
               <div className="mt-6 pt-4 border-t border-slate-800/80 flex flex-wrap gap-2.5">
                 <button
-                  onClick={() => onNavigateToQuiz(selectedSubject)}
+                  onClick={() => onNavigateToQuiz(planEvent.subjectName)}
                   className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 border border-slate-700 transition"
                 >
                   <ListChecks className="h-4 w-4 text-indigo-400" />
@@ -323,11 +318,19 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 </button>
 
                 <button
-                  onClick={() => downloadIcsFile([currentExamObj])}
+                  onClick={() => downloadIcsFile(sessions)}
                   className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 border border-slate-700 transition"
                 >
                   <Download className="h-4 w-4 text-emerald-400" />
-                  <span>Baixar Arquivo .ICS</span>
+                  <span>Baixar sessões (.ics)</span>
+                </button>
+
+                <button
+                  disabled={saved}
+                  onClick={() => { onAddExams(sessions); setSaved(true); }}
+                  className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-70"
+                >
+                  {saved ? 'Sessões na agenda' : 'Adicionar sessões à minha agenda'}
                 </button>
 
                 <button

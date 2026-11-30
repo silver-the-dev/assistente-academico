@@ -9,6 +9,7 @@ import { KnowledgeBase } from './components/KnowledgeBase';
 import { PromptEngineeringLab } from './components/PromptEngineeringLab';
 import { ProjectReport } from './components/ProjectReport';
 import { INITIAL_EXAMS } from './data/fsgData';
+import { isAcademicDate, isAcademicTime } from './utils/academicDates';
 import { ExamEvent } from './types/academic';
 
 export default function App() {
@@ -16,17 +17,25 @@ export default function App() {
   const [exams, setExams] = useState<ExamEvent[]>(() => {
     try {
       const saved = localStorage.getItem('fsg_ads_exams');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const stored = JSON.parse(saved);
+        if (Array.isArray(stored)) return stored.filter((event) => event &&
+          !INITIAL_EXAMS.some((sample) => sample.id === event.id) &&
+          isAcademicDate(event.date) && (event.time === '' || isAcademicTime(event.time)));
+      }
     } catch (e) {
       // fallback
     }
-    return INITIAL_EXAMS;
+    return [];
   });
 
   // Selected parameters for cross-tab transitions
   const [plannerSubject, setPlannerSubject] = useState('Modelagem e Banco de Dados Relacional');
-  const [plannerDate, setPlannerDate] = useState('2026-11-20');
+  const [plannerDate, setPlannerDate] = useState('');
   const [quizSubject, setQuizSubject] = useState('Modelagem e Banco de Dados Relacional');
+
+  const [quizMaterial, setQuizMaterial] = useState('');
+  const [chatPrompt, setChatPrompt] = useState('');
 
   useEffect(() => {
     try {
@@ -36,8 +45,20 @@ export default function App() {
     }
   }, [exams]);
 
-  const handleAddExam = (newExam: ExamEvent) => {
-    setExams((prev) => [newExam, ...prev]);
+  const handleAddExams = (events: ExamEvent[]) => {
+    const eventKey = (event: ExamEvent) => JSON.stringify([
+      event.title.trim().toLocaleLowerCase('pt-BR'), event.subjectName.trim().toLocaleLowerCase('pt-BR'),
+      event.date, event.time,
+    ]);
+    const existing = new Set(exams.map(eventKey));
+    const added = events.filter((event) => {
+      const key = eventKey(event);
+      if (existing.has(key)) return false;
+      existing.add(key);
+      return true;
+    });
+    setExams([...exams, ...added].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time)));
+    return added.length;
   };
 
   const handleOpenPlanner = (subject: string, date: string) => {
@@ -46,8 +67,9 @@ export default function App() {
     setActiveTab('planner');
   };
 
-  const handleOpenQuiz = (subject: string) => {
+  const handleOpenQuiz = (subject: string, materialContext = '') => {
     setQuizSubject(subject);
+    setQuizMaterial(materialContext);
     setActiveTab('quiz');
   };
 
@@ -62,8 +84,9 @@ export default function App() {
       <main className="flex-1">
         {activeTab === 'chat' && (
           <ChatTutor
-            onOpenPlannerWithParams={handleOpenPlanner}
-            onOpenSimuladoWithSubject={handleOpenQuiz}
+            initialPrompt={chatPrompt}
+            clearInitialPrompt={() => setChatPrompt('')}
+            exams={exams}
             onNavigateToCalendar={() => setActiveTab('calendar')}
           />
         )}
@@ -72,6 +95,8 @@ export default function App() {
           <StudyPlanner
             initialSubject={plannerSubject}
             initialDate={plannerDate}
+            onAddExams={handleAddExams}
+            exams={exams}
             onNavigateToCalendar={() => setActiveTab('calendar')}
             onNavigateToQuiz={handleOpenQuiz}
           />
@@ -80,26 +105,30 @@ export default function App() {
         {activeTab === 'quiz' && (
           <SimuladoEngine
             initialSubject={quizSubject}
-            onNavigateToPlanner={(subject) => handleOpenPlanner(subject, '2026-11-20')}
+            materialContext={quizMaterial}
+            onClearMaterial={() => setQuizMaterial('')}
+            onNavigateToPlanner={(subject) => handleOpenPlanner(subject, '')}
           />
         )}
 
         {activeTab === 'flashcards' && <FlashcardsView />}
 
-        {activeTab === 'calendar' && (
+        <div hidden={activeTab !== 'calendar'}>
           <GoogleCalendarSync
             exams={exams}
-            onAddExam={handleAddExam}
+            onAddExams={handleAddExams}
+            onQuizFromMaterial={handleOpenQuiz}
             onNavigateToPlannerWithExam={handleOpenPlanner}
           />
-        )}
+        </div>
 
         {activeTab === 'subjects' && (
           <KnowledgeBase
             onSelectSubjectForChat={(prompt) => {
+              setChatPrompt(prompt);
               setActiveTab('chat');
             }}
-            onSelectSubjectForPlanner={(subject) => handleOpenPlanner(subject, '2026-11-20')}
+            onSelectSubjectForPlanner={(subject) => handleOpenPlanner(subject, '')}
             onSelectSubjectForQuiz={handleOpenQuiz}
           />
         )}

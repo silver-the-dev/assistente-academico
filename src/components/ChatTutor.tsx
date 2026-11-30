@@ -10,17 +10,18 @@ import {
   Copy, 
   Check, 
   Trash2,
-  BookOpen,
   ArrowRight,
   AlertCircle
 } from 'lucide-react';
-import { marked } from 'marked';
-import { ChatMessage, Subject } from '../types/academic';
+import { renderMarkdown } from '../utils/markdown';
+import { ChatMessage, ExamEvent } from '../types/academic';
+import { readApi } from '../utils/api';
 import { SUBJECTS } from '../data/fsgData';
 
 interface ChatTutorProps {
-  onOpenPlannerWithParams?: (subject: string, date: string) => void;
-  onOpenSimuladoWithSubject?: (subject: string) => void;
+  initialPrompt: string;
+  clearInitialPrompt: () => void;
+  exams: ExamEvent[];
   onNavigateToCalendar?: () => void;
 }
 
@@ -44,12 +45,14 @@ Estou aqui para apoiar sua jornada acadêmica em todas as **15 matérias de Aná
 };
 
 export const ChatTutor: React.FC<ChatTutorProps> = ({ 
-  onOpenPlannerWithParams, 
-  onOpenSimuladoWithSubject,
+  initialPrompt,
+  clearInitialPrompt,
+  exams,
   onNavigateToCalendar 
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_WELCOME_MESSAGE]);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialPrompt);
+  const [error, setError] = useState('');
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -57,7 +60,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
 
   const suggestedPrompts = [
     {
-      label: 'Tenho prova de Banco de Dados dia 20/11. Monte meu plano de estudos.',
+      label: 'Como montar um plano de estudos para uma prova de Banco de Dados?',
       icon: Calendar,
       category: 'Cronograma',
     },
@@ -78,13 +81,9 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
     },
   ];
 
-  const quickSubjects = [
-    'Modelagem e Banco de Dados Relacional',
-    'Algoritmos e Lógica de Programação',
-    'Programação Orientada a Objetos (POO)',
-    'DevOps, CI/CD e Computação em Nuvem',
-    'Segurança da Informação e Cibersegurança',
-  ];
+  useEffect(() => {
+    if (initialPrompt) clearInitialPrompt();
+  }, [initialPrompt, clearInitialPrompt]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -104,6 +103,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
     const newMessages = [...messages, userMessage];
     setMessages(newMessages);
     setInput('');
+    setError('');
     setIsLoading(true);
 
     try {
@@ -111,36 +111,27 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: newMessages.map((m) => ({ role: m.role, content: m.content })),
+          messages: newMessages.slice(-40).map((m) => ({ role: m.role, content: m.content.slice(0, 24_000) })),
           userContext: {
             subjectFilter: selectedSubject || 'Geral ADS',
-            calendarContext: 'Provas A1 começam em 20/11/2026. Prova A1 de Banco de Dados: 20/11/2026. Lógica de Programação: 25/11/2026. Projeto Backend: 02/12/2026. POO A2: 08/12/2026.',
+            calendarEvents: exams.map(({ title, subjectName, date, time }) => ({ title, subjectName, date, time })),
           },
         }),
       });
 
-      if (!response.ok) {
-        throw new Error(`Falha na resposta do servidor (${response.status})`);
-      }
-
-      const data = await response.json();
+      const data = await readApi<{ reply: string }>(response);
       const assistantMessage: ChatMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
-        content: data.reply || 'Desculpe, não consegui formular uma resposta clara. Pode reformular a pergunta?',
+        content: data.reply,
         timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-    } catch (err: any) {
-      console.error('Erro ao enviar mensagem:', err);
-      const errorMessage: ChatMessage = {
-        id: `err-${Date.now()}`,
-        role: 'assistant',
-        content: `⚠️ **Aviso:** Houve uma instabilidade momentânea na conexão com o modelo de IA no servidor. Por favor, tente novamente em instantes.\n\n*Detalhes técnicos:* ${err.message || 'Erro de rede'}`,
-        timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, errorMessage]);
+    } catch (err) {
+      setMessages(messages);
+      setInput(messageContent);
+      setError(err instanceof Error ? err.message : 'Falha ao consultar o tutor.');
     } finally {
       setIsLoading(false);
     }
@@ -154,10 +145,11 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
 
   const clearChat = () => {
     setMessages([INITIAL_WELCOME_MESSAGE]);
+    setError('');
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] max-w-6xl mx-auto px-4 py-4">
+    <div className="flex flex-col min-h-[38rem] h-[calc(100dvh-5rem)] max-w-6xl mx-auto px-4 py-4">
       {/* Header Bar */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 sm:p-4 mb-3 flex flex-wrap items-center justify-between gap-3 shadow-md">
         <div className="flex items-center gap-3">
@@ -168,7 +160,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
             <h2 className="text-sm sm:text-base font-semibold text-white flex items-center gap-2">
               Tutor Acadêmico ADS
               <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                Online (Gemini 3.8 Flash)
+                Gemini
               </span>
             </h2>
             <p className="text-xs text-slate-400">
@@ -180,9 +172,10 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         {/* Quick Discipline Filter & Clear */}
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <select
+            aria-label="Disciplina do tutor"
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
-            className="text-xs bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500 flex-1 sm:flex-initial"
+            className="min-w-0 text-xs bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500 flex-1 sm:flex-initial"
           >
             <option value="">Foco: Todas as Matérias</option>
             {SUBJECTS.map((s) => (
@@ -194,6 +187,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
 
           <button
             onClick={clearChat}
+            disabled={isLoading}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-slate-800 transition"
             title="Limpar histórico da conversa"
           >
@@ -233,7 +227,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
                     <span>{message.timestamp}</span>
                     <button
                       onClick={() => handleCopy(message.id, message.content)}
-                      className="opacity-0 group-hover:opacity-100 hover:text-white transition p-0.5 rounded"
+                      className="opacity-100 sm:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-white transition p-0.5 rounded"
                       title="Copiar texto"
                     >
                       {copiedId === message.id ? (
@@ -249,29 +243,11 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
                 <div 
                   className="prose prose-invert prose-sm max-w-none break-words leading-relaxed overflow-x-auto"
                   dangerouslySetInnerHTML={{
-                    __html: marked.parse(message.content, { breaks: true, gfm: true }) as string,
+                    __html: renderMarkdown(message.content),
                   }}
                 />
 
-                {/* Contextual Action Buttons for specific responses */}
-                {!isUser && message.content.includes('Banco de Dados') && message.content.includes('plano de estudos') && (
-                  <div className="mt-3 pt-3 border-t border-slate-800 flex flex-wrap gap-2">
-                    <button
-                      onClick={() => onOpenPlannerWithParams?.('Modelagem e Banco de Dados Relacional', '2026-11-20')}
-                      className="inline-flex items-center gap-1.5 text-xs bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-700/50 px-2.5 py-1 rounded-md transition"
-                    >
-                      <Calendar className="h-3.5 w-3.5" />
-                      Abrir no Gerador de Cronograma
-                    </button>
-                    <button
-                      onClick={() => onNavigateToCalendar?.()}
-                      className="inline-flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1 rounded-md transition"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                      Ver na Google Agenda
-                    </button>
-                  </div>
-                )}
+
               </div>
 
               {isUser && (
@@ -335,6 +311,11 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         </div>
       </div>
 
+      {error && <p className="mb-2 text-sm text-rose-300" role="alert">{error}</p>}
+      <button type="button" onClick={onNavigateToCalendar} className="mb-2 self-start text-sm text-indigo-300 hover:underline">
+        Analisar PDF na agenda
+      </button>
+
       {/* Input Form */}
       <form
         onSubmit={(e) => {
@@ -346,7 +327,9 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         <div className="flex items-center gap-2">
           <input
             type="text"
+            aria-label="Mensagem ao tutor"
             value={input}
+            maxLength={24000}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               selectedSubject
@@ -354,7 +337,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
                 : 'Pergunte sobre matérias de ADS, cronogramas de provas, simulados ou conceitos...'
             }
             disabled={isLoading}
-            className="flex-1 bg-transparent px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-slate-100 placeholder-slate-400 focus:outline-none"
           />
 
           <button

@@ -14,16 +14,21 @@ import {
   Filter
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { readApi } from '../utils/api';
 import { Quiz, QuizQuestion } from '../types/academic';
 import { INITIAL_QUIZ, SUBJECTS } from '../data/fsgData';
 
 interface SimuladoEngineProps {
   initialSubject?: string;
+  materialContext: string;
+  onClearMaterial: () => void;
   onNavigateToPlanner: (subject: string) => void;
 }
 
 export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
   initialSubject,
+  materialContext,
+  onClearMaterial,
   onNavigateToPlanner,
 }) => {
   const [currentQuiz, setCurrentQuiz] = useState<Quiz>(INITIAL_QUIZ);
@@ -38,7 +43,8 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
   const [generatorCount, setGeneratorCount] = useState(5);
   const [generatorDifficulty, setGeneratorDifficulty] = useState('médio');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [showGeneratorModal, setShowGeneratorModal] = useState(false);
+  const [showGeneratorModal, setShowGeneratorModal] = useState(Boolean(materialContext));
+  const [generatorError, setGeneratorError] = useState('');
 
   const currentQ: QuizQuestion | undefined = currentQuiz.questions[currentQuestionIdx];
 
@@ -86,6 +92,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
   const handleGenerateAiQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsGenerating(true);
+    setGeneratorError('');
 
     try {
       const response = await fetch('/api/quiz', {
@@ -96,22 +103,16 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
           topic: generatorTopic || undefined,
           count: generatorCount,
           difficulty: generatorDifficulty,
+          materialContext: materialContext || undefined,
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Falha ao gerar simulado com IA');
-      }
-
-      const newQuiz: Quiz = await response.json();
-      if (newQuiz && newQuiz.questions && newQuiz.questions.length > 0) {
-        setCurrentQuiz(newQuiz);
-        handleResetQuiz();
-        setShowGeneratorModal(false);
-      }
-    } catch (err: any) {
-      console.error(err);
-      alert('Erro ao gerar simulado: ' + err.message);
+      const quiz = await readApi<Quiz>(response);
+      setCurrentQuiz(quiz);
+      handleResetQuiz();
+      setShowGeneratorModal(false);
+    } catch (err) {
+      setGeneratorError(err instanceof Error ? err.message : 'Erro ao gerar simulado.');
     } finally {
       setIsGenerating(false);
     }
@@ -361,7 +362,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
       {/* Modal Generator with AI */}
       {showGeneratorModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full shadow-2xl relative">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl relative">
             <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-indigo-400" />
               Gerar Simulado Personalizado com IA
@@ -371,15 +372,28 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
             </p>
 
             <form onSubmit={handleGenerateAiQuiz} className="space-y-4">
+              {materialContext && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-indigo-950 p-3 text-xs text-indigo-200">
+                  <span>Usando o material de {initialSubject}</span>
+                  <button type="button" disabled={isGenerating} onClick={() => {
+                    onClearMaterial();
+                    if (!SUBJECTS.some((item) => item.name === generatorSubject)) setGeneratorSubject(SUBJECTS[0].name);
+                  }} className="underline">Remover material</button>
+                </div>
+              )}
+              {generatorError && <p role="alert" className="text-sm text-rose-300">{generatorError}</p>}
               <div>
                 <label className="text-xs font-medium text-slate-300 block mb-1">
                   Disciplina de ADS
                 </label>
                 <select
+                  aria-label="Disciplina de ADS"
+                  disabled={Boolean(materialContext) || isGenerating}
                   value={generatorSubject}
                   onChange={(e) => setGeneratorSubject(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
                 >
+                  {!SUBJECTS.some((item) => item.name === generatorSubject) && <option>{generatorSubject}</option>}
                   {SUBJECTS.map((s) => (
                     <option key={s.id} value={s.name}>
                       {s.name} ({s.responsible})
@@ -394,6 +408,8 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
                 </label>
                 <input
                   type="text"
+                  aria-label="Tópico específico"
+                  maxLength={500}
                   value={generatorTopic}
                   onChange={(e) => setGeneratorTopic(e.target.value)}
                   placeholder="Ex: Normalização 3FN, JOINs, Polimorfismo, Dockerfile..."
@@ -407,13 +423,12 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
                     Número de Questões
                   </label>
                   <select
+                    aria-label="Número de questões"
                     value={generatorCount}
                     onChange={(e) => setGeneratorCount(Number(e.target.value))}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
                   >
-                    <option value={3}>3 Questões (Rápido)</option>
-                    <option value={5}>5 Questões (Padrão)</option>
-                    <option value={8}>8 Questões (Intensivo)</option>
+                    {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count}</option>)}
                   </select>
                 </div>
 
@@ -422,6 +437,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
                     Dificuldade
                   </label>
                   <select
+                    aria-label="Nível de dificuldade"
                     value={generatorDifficulty}
                     onChange={(e) => setGeneratorDifficulty(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"

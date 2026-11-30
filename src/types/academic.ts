@@ -19,14 +19,22 @@ export interface Subject {
   sampleQuestions: string[];
 }
 
+export const ACADEMIC_EVENT_TYPES = [
+  'Prova A1', 'Prova A2', 'Trabalho Prático', 'Projeto Integrador', 'Substitutiva',
+  'Prova', 'Aula', 'Atividade', 'Sessão de estudo',
+] as const;
+
+export type AcademicEventType = typeof ACADEMIC_EVENT_TYPES[number];
+
 export interface ExamEvent {
   id: string;
   title: string;
   subjectId: string;
   subjectName: string;
-  type: 'Prova A1' | 'Prova A2' | 'Trabalho Prático' | 'Projeto Integrador' | 'Substitutiva';
+  type: AcademicEventType;
   date: string; // YYYY-MM-DD
-  time: string; // HH:mm
+  time: string; // HH:mm, or empty for an all-day event
+  endTime?: string; // HH:mm on the same day
   location: string;
   weight: string;
   description: string;
@@ -83,3 +91,23 @@ export interface ChatMessage {
   timestamp: string;
   suggestedActions?: { label: string; action: () => void }[];
 }
+
+export interface MaterialEvent {
+  title: string;
+  type: AcademicEventType;
+  date: string;
+  time: string;
+  endTime: string;
+  location: string;
+  description: string;
+  evidence: string;
+}
+
+export interface MaterialAnalysis {
+  subject: string;
+  summary: string;
+  topics: string[];
+  events: MaterialEvent[];
+}
+
+export const MAX_PDF_BYTES = 25 * 1024 * 1024;
