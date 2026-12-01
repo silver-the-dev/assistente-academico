@@ -1,40 +1,50 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { FileText, LoaderCircle, Sparkles } from 'lucide-react';
 import { MAX_PDF_BYTES, type ExamEvent, type MaterialAnalysis, type MaterialEvent } from '../types/academic';
-import { SUBJECTS } from '../data/fsgData';
-import { academicToday, isAcademicDate, isAcademicTime } from '../utils/academicDates';
+import type { RegisteredSubject, StudyMaterial } from '../utils/subjectLibrary';
+import { isAcademicDate, isAcademicTime } from '../utils/academicDates';
 import { readApi } from '../utils/api';
 
 interface MaterialImportProps {
+  subject?: RegisteredSubject;
+  onSave: (analysis: MaterialAnalysis, fileName: string) => StudyMaterial | undefined;
   onImport: (events: ExamEvent[]) => number;
-  onQuiz: (subject: string, materialContext: string) => void;
+  onQuiz: (subjectId: string, materialId: string) => void;
+  onPlan: (subjectId: string, materialId: string) => void;
 }
 
 const fieldClass = 'w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100';
 const actionClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50';
 
-export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
+export function MaterialImport({ subject, onSave, onImport, onQuiz, onPlan }: MaterialImportProps) {
+  const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [analysis, setAnalysis] = useState<MaterialAnalysis | null>(null);
-  const [subject, setSubject] = useState('');
-  const [drafts, setDrafts] = useState<Array<MaterialEvent & { selected: boolean }>>([]);
+  const [material, setMaterial] = useState<StudyMaterial | undefined>(() => subject?.materials.at(-1));
+  const analysis = material?.analysis;
+  const [drafts, setDrafts] = useState<Array<MaterialEvent & { selected: boolean }>>(() =>
+    material?.analysis.events.map((item) => ({ ...item, selected: Boolean(item.date) })) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [studyStart, setStudyStart] = useState('');
+
+  function openMaterial(saved: StudyMaterial) {
+    setMaterial(saved);
+    setDrafts(saved.analysis.events.map((item) => ({ ...item, selected: Boolean(item.date) })));
+    setNotice('');
+    setError('');
+  }
 
   async function analyze(event: FormEvent) {
     event.preventDefault();
     if (!file || busy) return;
     setError('');
     setNotice('');
-    setStudyStart('');
     if (file.size === 0 || file.size > MAX_PDF_BYTES || !/\.pdf$/i.test(file.name)) {
       setError('Selecione um PDF válido de até 25 MB.');
       return;
     }
     setBusy(true);
-    setAnalysis(null);
+    setMaterial(undefined);
     setDrafts([]);
     try {
       const result = await readApi<MaterialAnalysis>(await fetch('/api/material-analysis', {
@@ -42,9 +52,14 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
         headers: { 'Content-Type': 'application/pdf' },
         body: file,
       }));
-      setAnalysis(result);
-      setSubject(result.subject);
-      setDrafts(result.events.map((item) => ({ ...item, selected: Boolean(item.date) })));
+      const saved = onSave(result, file.name);
+      if (saved) {
+        openMaterial(saved);
+        setFile(null);
+        if (fileInput.current) fileInput.current.value = '';
+      } else {
+        setError('O PDF não identifica a disciplina. Cadastre a matéria pelo nome e envie o arquivo nela.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível analisar o PDF.');
     } finally {
@@ -57,29 +72,11 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
     setDrafts((current) => current.map((draft, position) => position === index ? { ...draft, ...changes } : draft));
   }
 
-  function createStudySchedule() {
-    if (!analysis || !isAcademicDate(studyStart) || studyStart < academicToday()) return;
-    const firstDay = Date.parse(studyStart);
-    const sessions = analysis.topics.map((topic, index): (typeof drafts)[number] => ({
-      title: `Revisar: ${topic}`,
-      type: 'Sessão de estudo',
-      date: new Date(firstDay + index * 86_400_000).toISOString().slice(0, 10),
-      time: '',
-      endTime: '',
-      location: '',
-      description: `Revise ${topic} usando o material e pratique com exercícios.`,
-      evidence: 'Sessão sugerida a partir dos tópicos do PDF.',
-      selected: true,
-    }));
-    setNotice('');
-    setDrafts((current) => [...current.filter((item) => item.type !== 'Sessão de estudo'), ...sessions]);
-  }
-
   function importSelected(event: FormEvent) {
     event.preventDefault();
     setError('');
     const selected = drafts.filter((draft) => draft.selected);
-    if (!subject.trim() || !selected.length) return;
+    if (!subject || !material || !selected.length) return;
     if (selected.some((draft) => !isAcademicDate(draft.date) || !draft.title.trim() ||
       (draft.time && !isAcademicTime(draft.time)) ||
       (draft.endTime && (!isAcademicTime(draft.endTime) || !draft.time || draft.endTime <= draft.time)))) {
@@ -87,11 +84,11 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
       return;
     }
 
-    const subjectName = subject.trim();
+    const subjectName = subject.name;
     const added = onImport(selected.map((draft) => ({
       id: crypto.randomUUID(),
       title: draft.title.trim(),
-      subjectId: SUBJECTS.find((item) => item.name === subjectName)?.id ?? 'material',
+      subjectId: subject.id,
       subjectName,
       type: draft.type,
       date: draft.date,
@@ -99,7 +96,7 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
       endTime: draft.endTime,
       location: draft.location,
       weight: '',
-      description: [draft.description, `Fonte: ${file?.name ?? 'PDF'} · ${draft.evidence}`].filter(Boolean).join('\n'),
+      description: [draft.description, `Fonte: ${material.name} · ${draft.evidence}`].filter(Boolean).join('\n'),
     })));
     setNotice(added === 0 ? 'Os eventos selecionados já estavam na agenda.' : `${added} ${added === 1 ? 'evento adicionado' : 'eventos adicionados'} à agenda.`);
   }
@@ -109,12 +106,30 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
       <h2 id="material-heading" className="flex items-center gap-2 text-base font-semibold text-white">
         <FileText aria-hidden="true" className="h-5 w-5 text-indigo-400" /> Analisar PDF da disciplina
       </h2>
+      {subject ? <p className="mt-2 text-sm text-slate-400">Matéria selecionada: {subject.name}</p>
+        : <p className="mt-2 text-sm text-slate-400">Ao analisar o primeiro PDF, a matéria identificada será adicionada à biblioteca.</p>}
+      {!!subject?.materials.length && (
+        <label className="mt-3 block max-w-lg text-sm text-slate-300">
+          PDFs analisados
+          <select className={fieldClass + ' mt-1'} value={material?.id ?? ''} disabled={busy} onChange={(event) => {
+            const saved = subject.materials.find((item) => item.id === event.target.value);
+            if (saved) {
+              openMaterial(saved);
+              setFile(null);
+              if (fileInput.current) fileInput.current.value = '';
+            }
+          }}>
+            <option value="" disabled>Escolha um PDF analisado</option>
+            {subject.materials.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+      )}
       <form onSubmit={analyze} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
         <label className="min-w-0 flex-1 text-sm text-slate-300">
           Arquivo PDF de até 25 MB
-          <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => {
+          <input ref={fileInput} type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(event) => {
             setFile(event.target.files?.[0] ?? null);
-            setAnalysis(null);
+            setMaterial(undefined);
             setDrafts([]);
             setError('');
             setNotice('');
@@ -128,7 +143,7 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
       {busy && <p role="status" className="mt-2 text-sm text-slate-400">O Gemini está lendo o material. Isso pode levar alguns instantes.</p>}
       {error && <p role="alert" className="mt-3 text-sm text-rose-300">{error}</p>}
 
-      {analysis && (
+      {analysis && material && subject && (
         <div className="mt-5 space-y-4 border-t border-slate-800 pt-4">
           <h3 className="font-semibold text-white">Resultado da análise</h3>
           <p className="whitespace-pre-wrap break-words text-sm text-slate-300">{analysis.summary}</p>
@@ -137,22 +152,16 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
               {analysis.topics.map((topic, index) => <li key={index} className="rounded-lg bg-indigo-950 px-2 py-1 break-words">{topic}</li>)}
             </ul>
           )}
+          {!!analysis.passages?.length && <details className="rounded-lg border border-slate-800 p-3 text-sm text-slate-300">
+            <summary className="cursor-pointer text-indigo-300">Conferir trechos do PDF</summary>
+            <ol className="mt-3 space-y-2">
+              {analysis.passages.map((passage, i) => <li key={i}>
+                <strong>Página {passage.page}</strong> · {passage.text}
+              </li>)}
+            </ol>
+          </details>}
           <form onSubmit={importSelected} className="space-y-4">
-            <label className="block max-w-lg text-sm text-slate-300">
-              Disciplina identificada
-              <input className={fieldClass + ' mt-1'} required value={subject} maxLength={200} onChange={(event) => setSubject(event.target.value)} />
-            </label>
-            {analysis.topics.length > 0 && (
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="text-xs text-slate-300">
-                  Início do cronograma sugerido
-                  <input type="date" className={fieldClass + ' mt-1 block'} min={academicToday()} value={studyStart}
-                    onChange={(event) => setStudyStart(event.target.value)} />
-                </label>
-                <button type="button" className={actionClass} disabled={!isAcademicDate(studyStart) || studyStart < academicToday()}
-                  onClick={createStudySchedule}>Distribuir um tópico por dia</button>
-              </div>
-            )}
+            {analysis.subject && <p className="text-xs text-slate-400">Disciplina identificada no PDF: {analysis.subject}</p>}
             {drafts.length === 0 ? <p className="text-sm text-slate-400">Nenhum evento de calendário ou atividade foi encontrado neste PDF.</p> : (
               <>
                 <p className="text-sm text-slate-300">Revise as datas e selecione os eventos que deseja salvar. Um evento sem horário ocupa o dia inteiro.</p>
@@ -193,10 +202,12 @@ export function MaterialImport({ onImport, onQuiz }: MaterialImportProps) {
             )}
             <div className="flex flex-wrap gap-2">
               {drafts.length > 0 && <button className={actionClass} disabled={!drafts.some((draft) => draft.selected)}>Salvar selecionados na agenda</button>}
-              <button type="button" className="rounded-lg border border-indigo-500/60 px-4 py-2 text-sm font-semibold text-indigo-200 hover:bg-indigo-950 disabled:opacity-50" disabled={!subject.trim() || (!analysis.summary && !analysis.topics.length)}
-                onClick={() => onQuiz(subject.trim(), [analysis.summary, analysis.topics.join(', ')].join('\n').slice(0, 8000))}>
+              <button type="button" className="rounded-lg border border-indigo-500/60 px-4 py-2 text-sm font-semibold text-indigo-200 hover:bg-indigo-950 disabled:opacity-50" disabled={!analysis.summary && !analysis.topics.length}
+                onClick={() => onQuiz(subject.id, material.id)}>
                 Criar exercícios deste PDF
               </button>
+              <button type="button" className={actionClass} disabled={!analysis.summary && !analysis.topics.length}
+                onClick={() => onPlan(subject.id, material.id)}>Montar cronograma com Gemini</button>
             </div>
           </form>
         </div>

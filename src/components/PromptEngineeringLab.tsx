@@ -50,6 +50,7 @@ export const PromptEngineeringLab: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: [{ role: 'user', content: playgroundPrompt }],
+          userContext: { mode: 'laboratorio' },
         }),
       });
 
@@ -230,7 +231,7 @@ export const PromptEngineeringLab: React.FC = () => {
 
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-slate-400">
-              System Instruction: Base de Conhecimento FSG (15 matérias) ativa no servidor
+              Laboratório de prompts · exemplos independentes das matérias cadastradas
             </span>
 
             <button

@@ -16,25 +16,26 @@ import {
 } from 'lucide-react';
 import { ACADEMIC_EVENT_TYPES, ExamEvent } from '../types/academic';
 import { academicToday } from '../utils/academicDates';
-import { MaterialImport } from './MaterialImport';
 import { 
   createGoogleCalendarUrl, 
   downloadIcsFile, 
   generateAppsScriptCode 
 } from '../utils/calendarUtils';
-import { SUBJECTS } from '../data/fsgData';
+import type { RegisteredSubject } from '../utils/subjectLibrary';
 
 interface GoogleCalendarSyncProps {
   exams: ExamEvent[];
   onAddExams: (events: ExamEvent[]) => number;
-  onQuizFromMaterial: (subject: string, materialContext: string) => void;
+  subjects: RegisteredSubject[];
+  onOpenSubjects: () => void;
   onNavigateToPlannerWithExam: (subject: string, date: string) => void;
 }
 
 export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
   exams,
   onAddExams,
-  onQuizFromMaterial,
+  subjects,
+  onOpenSubjects,
   onNavigateToPlannerWithExam,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
@@ -44,7 +45,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
 
   // New Exam Form states
   const [newTitle, setNewTitle] = useState('');
-  const [newSubject, setNewSubject] = useState(SUBJECTS[0].name);
+  const [newSubject, setNewSubject] = useState(subjects[0]?.id ?? '');
   const [newType, setNewType] = useState<ExamEvent['type']>('Prova A1');
   const [newDate, setNewDate] = useState('');
   const [newTime, setNewTime] = useState('');
@@ -61,18 +62,19 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
 
   const handleAddNewExamSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const subjectObj = SUBJECTS.find((s) => s.name === newSubject) || SUBJECTS[0];
+    const subjectObj = subjects.find((subject) => subject.id === newSubject);
+    if (!subjectObj || !newTitle.trim()) return;
     const created: ExamEvent = {
       id: `custom-exam-${Date.now()}`,
-      title: newTitle || `Prova de ${newSubject}`,
+      title: newTitle.trim(),
       subjectId: subjectObj.id,
-      subjectName: newSubject,
+      subjectName: subjectObj.name,
       type: newType,
       date: newDate,
       time: newTime,
       location: newLocation,
       weight: newWeight,
-      description: newDescription || `Conteúdo avaliativo da disciplina ${newSubject}.`,
+      description: newDescription,
       completed: false,
     };
     const added = onAddExams([created]);
@@ -130,7 +132,7 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
           </button>
 
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => subjects.length ? setShowAddModal(true) : onOpenSubjects()}
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 flex items-center gap-1.5 transition"
           >
             <Plus className="h-4 w-4" />
@@ -139,10 +141,9 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
         </div>
       </div>
 
-      <MaterialImport onImport={(events) => {
-        setFilterType('all');
-        return onAddExams(events);
-      }} onQuiz={onQuizFromMaterial} />
+      <button type="button" onClick={onOpenSubjects} className="mb-5 rounded-lg border border-indigo-600 px-4 py-2 text-sm font-semibold text-indigo-200 hover:bg-indigo-950">
+        Enviar PDF de uma aula
+      </button>
       {notice && <p role="status" className="mb-4 text-sm text-indigo-200">{notice}</p>}
 
       {/* Filter Chips */}
@@ -349,15 +350,16 @@ export const GoogleCalendarSync: React.FC<GoogleCalendarSyncProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-medium text-slate-300 block mb-1">
-                    Disciplina de ADS
+                    Matéria
                   </label>
                   <select
+                    aria-label="Matéria do evento"
                     value={newSubject}
                     onChange={(e) => setNewSubject(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
                   >
-                    {SUBJECTS.map((s) => (
-                      <option key={s.id} value={s.name}>
+                    {subjects.map((s) => (
+                      <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
                     ))}

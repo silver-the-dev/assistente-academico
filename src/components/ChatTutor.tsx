@@ -16,13 +16,12 @@ import {
 import { renderMarkdown } from '../utils/markdown';
 import { ChatMessage, ExamEvent } from '../types/academic';
 import { readApi } from '../utils/api';
-import { SUBJECTS } from '../data/fsgData';
+import { materialContext, type RegisteredSubject } from '../utils/subjectLibrary';
 
 interface ChatTutorProps {
-  initialPrompt: string;
-  clearInitialPrompt: () => void;
+  subjects: RegisteredSubject[];
   exams: ExamEvent[];
-  onNavigateToCalendar?: () => void;
+  onOpenSubjects: () => void;
 }
 
 const INITIAL_WELCOME_MESSAGE: ChatMessage = {
@@ -32,7 +31,7 @@ const INITIAL_WELCOME_MESSAGE: ChatMessage = {
 **Projeto desenvolvido no Google AI Studio | Curso de ADS - FSG**  
 *Desenvolvido por Davi Chidem, Guilherme Matte e João*
 
-Estou aqui para apoiar sua jornada acadêmica em todas as **15 matérias de Análise e Desenvolvimento de Sistemas**. Como posso te ajudar hoje?
+Cadastre suas matérias e envie os PDFs das aulas em **Matérias** para usar o conteúdo real nos seus estudos.
 
 #### 📌 O que posso fazer por você:
 * 📖 **Explicar conceitos difíceis** de forma simples, com analogias e exemplos em código.
@@ -45,27 +44,29 @@ Estou aqui para apoiar sua jornada acadêmica em todas as **15 matérias de Aná
 };
 
 export const ChatTutor: React.FC<ChatTutorProps> = ({ 
-  initialPrompt,
-  clearInitialPrompt,
+  subjects,
   exams,
-  onNavigateToCalendar 
+  onOpenSubjects,
 }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_WELCOME_MESSAGE]);
-  const [input, setInput] = useState(initialPrompt);
+  const [input, setInput] = useState('');
   const [error, setError] = useState('');
-  const [selectedSubject, setSelectedSubject] = useState<string>('');
+  const [subjectId, setSubjectId] = useState('');
+  const subject = subjects.find((item) => item.id === subjectId);
+  const [materialId, setMaterialId] = useState('');
+  const material = subject?.materials.find(item => item.id === materialId);
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const suggestedPrompts = [
     {
-      label: 'Como montar um plano de estudos para uma prova de Banco de Dados?',
+      label: 'Como organizar a revisão do material selecionado?',
       icon: Calendar,
       category: 'Cronograma',
     },
     {
-      label: 'Crie 5 questões de múltipla escolha sobre lógica de programação.',
+      label: 'Faça perguntas sobre o material selecionado.',
       icon: CheckSquare,
       category: 'Simulado',
     },
@@ -75,15 +76,11 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
       category: 'Datas',
     },
     {
-      label: 'Explique orientação a objetos de forma simples.',
+      label: 'Explique os principais conceitos do material selecionado.',
       icon: HelpCircle,
       category: 'Conceito',
     },
   ];
-
-  useEffect(() => {
-    if (initialPrompt) clearInitialPrompt();
-  }, [initialPrompt, clearInitialPrompt]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -113,8 +110,9 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         body: JSON.stringify({
           messages: newMessages.slice(-40).map((m) => ({ role: m.role, content: m.content.slice(0, 24_000) })),
           userContext: {
-            subjectFilter: selectedSubject || 'Geral ADS',
-            calendarEvents: exams.map(({ title, subjectName, date, time }) => ({ title, subjectName, date, time })),
+            subjectFilter: subject?.name,
+            materialContext: material ? materialContext(material) : undefined,
+            calendarEvents: exams.filter(event => !subject || event.subjectId === subject.id || event.subjectName === subject.name).map(({ title, subjectName, date, time }) => ({ title, subjectName, date, time })),
           },
         }),
       });
@@ -164,7 +162,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
               </span>
             </h2>
             <p className="text-xs text-slate-400">
-              Base de conhecimento conectada às 15 disciplinas de ADS da FSG
+              {material ? `Material de referência: ${material.name}` : 'Selecione uma matéria para usar o PDF mais recente.'}
             </p>
           </div>
         </div>
@@ -173,17 +171,30 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
         <div className="flex items-center gap-2 w-full sm:w-auto">
           <select
             aria-label="Disciplina do tutor"
-            value={selectedSubject}
-            onChange={(e) => setSelectedSubject(e.target.value)}
+            value={subjectId}
+            disabled={isLoading}
+            onChange={(e) => {
+              const selected = subjects.find(item => item.id === e.target.value);
+              setSubjectId(e.target.value);
+              setMaterialId(selected?.materials.at(-1)?.id ?? '');
+              setMessages([INITIAL_WELCOME_MESSAGE]);
+              setError('');
+            }}
             className="min-w-0 text-xs bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500 flex-1 sm:flex-initial"
           >
-            <option value="">Foco: Todas as Matérias</option>
-            {SUBJECTS.map((s) => (
-              <option key={s.id} value={s.name}>
-                {s.name} ({s.responsible})
+            <option value="">Minha agenda</option>
+            {subjects.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </select>
+          {subject && <select aria-label="PDF do tutor" disabled={isLoading} value={materialId}
+            className="min-w-0 max-w-48 rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white"
+            onChange={e => { setMaterialId(e.target.value); setMessages([INITIAL_WELCOME_MESSAGE]); setError(''); }}>
+            <option value="">Selecione um PDF</option>
+            {subject.materials.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>}
 
           <button
             onClick={clearChat}
@@ -270,7 +281,7 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
                 <span className="h-2 w-2 rounded-full bg-indigo-400 animate-bounce [animation-delay:-0.15s]"></span>
                 <span className="h-2 w-2 rounded-full bg-indigo-400 animate-bounce"></span>
               </div>
-              <span>Consultando ementas da FSG e formulando explicação...</span>
+              <span>Preparando a resposta…</span>
             </div>
           </div>
         )}
@@ -312,8 +323,8 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
       </div>
 
       {error && <p className="mb-2 text-sm text-rose-300" role="alert">{error}</p>}
-      <button type="button" onClick={onNavigateToCalendar} className="mb-2 self-start text-sm text-indigo-300 hover:underline">
-        Analisar PDF na agenda
+      <button type="button" onClick={onOpenSubjects} className="mb-2 self-start text-sm text-indigo-300 hover:underline">
+        Enviar PDF em Matérias
       </button>
 
       {/* Input Form */}
@@ -332,8 +343,8 @@ export const ChatTutor: React.FC<ChatTutorProps> = ({
             maxLength={24000}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
-              selectedSubject
-                ? `Tire dúvidas sobre ${selectedSubject} ou peça um simulado...`
+              subject
+                ? `Tire dúvidas sobre ${subject.name} ou peça um simulado...`
                 : 'Pergunte sobre matérias de ADS, cronogramas de provas, simulados ou conceitos...'
             }
             disabled={isLoading}

@@ -13,10 +13,17 @@ import {
   BookOpen
 } from 'lucide-react';
 import { Flashcard } from '../types/academic';
-import { INITIAL_FLASHCARDS, SUBJECTS } from '../data/fsgData';
+import { readApi } from '../utils/api';
+import { materialContext, type RegisteredSubject } from '../utils/subjectLibrary';
+import { MaterialPicker } from './MaterialPicker';
 
-export const FlashcardsView: React.FC = () => {
-  const [cards, setCards] = useState<Flashcard[]>(INITIAL_FLASHCARDS);
+interface FlashcardsViewProps {
+  subjects: RegisteredSubject[];
+  onOpenSubjects: () => void;
+}
+
+export function FlashcardsView({ subjects, onOpenSubjects }: FlashcardsViewProps) {
+  const [cards, setCards] = useState<Flashcard[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
@@ -26,7 +33,12 @@ export const FlashcardsView: React.FC = () => {
 
   // Generator states
   const [isGenerating, setIsGenerating] = useState(false);
-  const [genSubject, setGenSubject] = useState(SUBJECTS[0].name);
+  const [subjectId, setSubjectId] = useState('');
+  const [materialId, setMaterialId] = useState('');
+  const [generatorError, setGeneratorError] = useState('');
+  const subject = subjects.find((item) => item.id === subjectId);
+  const material = subject?.materials.find((item) => item.id === materialId);
+  const validMaterial = material && (material.analysis.summary || material.analysis.topics.length);
   const [showGenModal, setShowGenModal] = useState(false);
 
   const filteredCards = selectedSubjectFilter === 'all'
@@ -73,34 +85,26 @@ export const FlashcardsView: React.FC = () => {
 
   const handleGenerateCards = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isGenerating || !subject || !material || !validMaterial) return;
     setIsGenerating(true);
+    setGeneratorError('');
 
     try {
-      const res = await fetch('/api/flashcards', {
+      const generated = await readApi<Pick<Flashcard, 'category' | 'front' | 'back' | 'hint'>[]>(await fetch('/api/flashcards', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subject: genSubject, count: 6 }),
-      });
-
-      if (!res.ok) throw new Error('Falha ao gerar flashcards');
-
-      const data = await res.json();
-      const subjectObj = SUBJECTS.find((s) => s.name === genSubject);
-      const newFlashcards: Flashcard[] = data.map((item: any, i: number) => ({
-        id: `ai-fc-${Date.now()}-${i}`,
-        subjectId: subjectObj ? subjectObj.id : 'ads-general',
-        category: item.category || 'Fixação ADS',
-        front: item.front,
-        back: item.back,
-        hint: item.hint,
+        body: JSON.stringify({ subject: subject.name, materialContext: materialContext(material), count: 6 }),
       }));
+      const newFlashcards = generated.map(card => ({ ...card, id: crypto.randomUUID(), subjectId: subject.id }));
 
       setCards((prev) => [...newFlashcards, ...prev]);
       setShowGenModal(false);
+      setSelectedSubjectFilter(subject.id);
       setCurrentIndex(0);
       setIsFlipped(false);
-    } catch (err: any) {
-      alert('Erro ao gerar flashcards: ' + err.message);
+      setShowHint(false);
+    } catch (err) {
+      setGeneratorError(err instanceof Error ? err.message : 'Erro ao gerar flashcards.');
     } finally {
       setIsGenerating(false);
     }
@@ -146,7 +150,7 @@ export const FlashcardsView: React.FC = () => {
             className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
           >
             <option value="all">Todas as Disciplinas ({cards.length})</option>
-            {SUBJECTS.map((s) => (
+            {subjects.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
@@ -286,26 +290,14 @@ export const FlashcardsView: React.FC = () => {
               Gerar Flashcards com o Modelo Gemini
             </h3>
             <p className="text-xs text-slate-400 mb-4">
-              O assistente criará 6 flashcards conceituais focados em provas e entrevistas técnicas.
+              Crie seis cartões de revisão a partir do PDF selecionado.
             </p>
 
             <form onSubmit={handleGenerateCards} className="space-y-4">
-              <div>
-                <label className="text-xs font-medium text-slate-300 block mb-1">
-                  Selecione a Disciplina de ADS
-                </label>
-                <select
-                  value={genSubject}
-                  onChange={(e) => setGenSubject(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  {SUBJECTS.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name} ({s.responsible})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {generatorError && <p role="alert" className="text-sm text-rose-300">{generatorError}</p>}
+              <MaterialPicker subjects={subjects} subjectId={subjectId} materialId={materialId}
+                onSubjectChange={(id) => { setSubjectId(id); setMaterialId(''); }}
+                onMaterialChange={setMaterialId} onOpenSubjects={onOpenSubjects} disabled={isGenerating} />
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
@@ -317,7 +309,7 @@ export const FlashcardsView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={isGenerating}
+                  disabled={isGenerating || !validMaterial}
                   className="px-4 py-1.5 rounded-lg text-xs bg-indigo-600 hover:bg-indigo-500 text-white font-semibold flex items-center gap-1.5"
                 >
                   {isGenerating ? 'Gerando...' : 'Criar Cartões'}
@@ -329,4 +321,4 @@ export const FlashcardsView: React.FC = () => {
       )}
     </div>
   );
-};
+}

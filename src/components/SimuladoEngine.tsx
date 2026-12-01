@@ -16,36 +16,44 @@ import {
 import confetti from 'canvas-confetti';
 import { readApi } from '../utils/api';
 import { Quiz, QuizQuestion } from '../types/academic';
-import { INITIAL_QUIZ, SUBJECTS } from '../data/fsgData';
+import { materialContext, type RegisteredSubject } from '../utils/subjectLibrary';
+import { MaterialPicker } from './MaterialPicker';
+
+const EMPTY_QUIZ: Quiz = { title: 'Simulados', subject: '', questions: [] };
 
 interface SimuladoEngineProps {
-  initialSubject?: string;
-  materialContext: string;
-  onClearMaterial: () => void;
-  onNavigateToPlanner: (subject: string) => void;
+  subjects: RegisteredSubject[];
+  initialSelection: { subjectId: string; materialId: string };
+  onOpenSubjects: () => void;
+  onNavigateToPlanner: (subjectId: string, materialId: string) => void;
 }
 
 export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
-  initialSubject,
-  materialContext,
-  onClearMaterial,
+  subjects,
+  initialSelection,
+  onOpenSubjects,
   onNavigateToPlanner,
 }) => {
-  const [currentQuiz, setCurrentQuiz] = useState<Quiz>(INITIAL_QUIZ);
+  const [currentQuiz, setCurrentQuiz] = useState<Quiz>(EMPTY_QUIZ);
+  const [quizSource, setQuizSource] = useState<{ subjectId: string; materialId: string; fileName: string }>();;
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
   const [showExplanations, setShowExplanations] = useState<Record<number, boolean>>({});
   const [isFinished, setIsFinished] = useState(false);
 
   // Generator states
-  const [generatorSubject, setGeneratorSubject] = useState(initialSubject || 'Modelagem e Banco de Dados Relacional');
+  const [subjectId, setSubjectId] = useState(initialSelection.subjectId);
+  const [materialId, setMaterialId] = useState(initialSelection.materialId);
   const [generatorTopic, setGeneratorTopic] = useState('');
   const [generatorCount, setGeneratorCount] = useState(5);
   const [generatorDifficulty, setGeneratorDifficulty] = useState('médio');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [showGeneratorModal, setShowGeneratorModal] = useState(Boolean(materialContext));
+  const [showGeneratorModal, setShowGeneratorModal] = useState(Boolean(initialSelection.materialId));
   const [generatorError, setGeneratorError] = useState('');
 
+  const subject = subjects.find((item) => item.id === subjectId);
+  const material = subject?.materials.find((item) => item.id === materialId);
+  const validMaterial = material && (material.analysis.summary || material.analysis.topics.length);
   const currentQ: QuizQuestion | undefined = currentQuiz.questions[currentQuestionIdx];
 
   const handleSelectOption = (questionId: number, key: string) => {
@@ -91,6 +99,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
 
   const handleGenerateAiQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!subject || !material || !validMaterial || isGenerating) return;
     setIsGenerating(true);
     setGeneratorError('');
 
@@ -99,16 +108,17 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          subject: generatorSubject,
+          subject: subject.name,
           topic: generatorTopic || undefined,
           count: generatorCount,
           difficulty: generatorDifficulty,
-          materialContext: materialContext || undefined,
+          materialContext: materialContext(material),
         }),
       });
 
       const quiz = await readApi<Quiz>(response);
       setCurrentQuiz(quiz);
+      setQuizSource({ subjectId: subject.id, materialId: material.id, fileName: material.name });
       handleResetQuiz();
       setShowGeneratorModal(false);
     } catch (err) {
@@ -123,7 +133,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
     (q) => selectedAnswers[q.id] === q.correctAnswer
   ).length;
   const answeredCount = Object.keys(selectedAnswers).length;
-  const scorePercent = Math.round((correctCount / currentQuiz.questions.length) * 100);
+  const scorePercent = Math.round((correctCount / (currentQuiz.questions.length || 1)) * 100);
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-6">
@@ -138,7 +148,8 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
             {currentQuiz.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Disciplina: <span className="text-indigo-300 font-medium">{currentQuiz.subject}</span> · {currentQuiz.questions.length} questões
+            {quizSource ? `${currentQuiz.subject} · ${quizSource.fileName} · ${currentQuiz.questions.length} questões`
+              : 'Use um PDF analisado para gerar questões com gabarito comentado.'}
           </p>
         </div>
 
@@ -152,6 +163,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
           </button>
 
           <button
+            disabled={!quizSource}
             onClick={handleResetQuiz}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
             title="Reiniciar Simulado"
@@ -161,7 +173,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
         </div>
       </div>
 
-      {/* Progress & Summary Bar */}
+      {quizSource && (
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-3.5 mb-6 shadow-md flex flex-wrap items-center justify-between gap-4">
         {/* Question selector dots */}
         <div className="flex items-center gap-1.5 overflow-x-auto py-1">
@@ -204,6 +216,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Question Card */}
       {currentQ && (
@@ -330,7 +343,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
       )}
 
       {/* Score Modal / Card when Finished */}
-      {isFinished && (
+      {isFinished && quizSource && (
         <div className="bg-gradient-to-br from-indigo-950/60 to-slate-900 border border-indigo-500/40 rounded-2xl p-6 shadow-2xl text-center mb-6">
           <div className="h-16 w-16 rounded-2xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-indigo-300 mx-auto mb-3">
             <Award className="h-8 w-8" />
@@ -350,7 +363,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
               Tentar Novamente
             </button>
             <button
-              onClick={() => onNavigateToPlanner(currentQuiz.subject)}
+              onClick={() => onNavigateToPlanner(quizSource.subjectId, quizSource.materialId)}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md transition"
             >
               Montar Cronograma para Esta Matéria
@@ -368,39 +381,14 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
               Gerar Simulado Personalizado com IA
             </h3>
             <p className="text-xs text-slate-400 mb-4">
-              O modelo Gemini criará questões inéditas contextualizadas com os tópicos da ementa de ADS da FSG.
+              O Gemini vai criar questões a partir dos conceitos do PDF selecionado.
             </p>
 
             <form onSubmit={handleGenerateAiQuiz} className="space-y-4">
-              {materialContext && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-indigo-950 p-3 text-xs text-indigo-200">
-                  <span>Usando o material de {initialSubject}</span>
-                  <button type="button" disabled={isGenerating} onClick={() => {
-                    onClearMaterial();
-                    if (!SUBJECTS.some((item) => item.name === generatorSubject)) setGeneratorSubject(SUBJECTS[0].name);
-                  }} className="underline">Remover material</button>
-                </div>
-              )}
               {generatorError && <p role="alert" className="text-sm text-rose-300">{generatorError}</p>}
-              <div>
-                <label className="text-xs font-medium text-slate-300 block mb-1">
-                  Disciplina de ADS
-                </label>
-                <select
-                  aria-label="Disciplina de ADS"
-                  disabled={Boolean(materialContext) || isGenerating}
-                  value={generatorSubject}
-                  onChange={(e) => setGeneratorSubject(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  {!SUBJECTS.some((item) => item.name === generatorSubject) && <option>{generatorSubject}</option>}
-                  {SUBJECTS.map((s) => (
-                    <option key={s.id} value={s.name}>
-                      {s.name} ({s.responsible})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <MaterialPicker subjects={subjects} subjectId={subjectId} materialId={materialId}
+                onSubjectChange={(id) => { setSubjectId(id); setMaterialId(''); }}
+                onMaterialChange={setMaterialId} onOpenSubjects={onOpenSubjects} disabled={isGenerating} />
 
               <div>
                 <label className="text-xs font-medium text-slate-300 block mb-1">
@@ -459,7 +447,7 @@ export const SimuladoEngine: React.FC<SimuladoEngineProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isGenerating}
+                  disabled={isGenerating || !validMaterial}
                   className="px-4 py-2 rounded-xl text-xs bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold flex items-center gap-1.5 shadow-md transition"
                 >
                   {isGenerating ? (

@@ -30,12 +30,12 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, examCount }) => {
   const navItems = [
+    { id: 'subjects' as ActiveTab, label: 'Matérias', icon: BookOpen },
     { id: 'chat' as ActiveTab, label: 'Tutor IA', icon: Bot, badge: 'ADS' },
     { id: 'planner' as ActiveTab, label: 'Cronograma', icon: Calendar },
     { id: 'quiz' as ActiveTab, label: 'Simulados', icon: CheckSquare },
     { id: 'flashcards' as ActiveTab, label: 'Flashcards', icon: Layers },
     { id: 'calendar' as ActiveTab, label: 'Google Agenda', icon: Sparkles, count: examCount },
-    { id: 'subjects' as ActiveTab, label: '15 Matérias', icon: BookOpen },
     { id: 'prompts' as ActiveTab, label: 'Prompt Lab (v1/v2/v3)', icon: Code2 },
     { id: 'report' as ActiveTab, label: 'Relatório do Projeto', icon: FileText },
   ];
@@ -45,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, examCou
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           {/* Logo & Identity */}
-          <div className="flex items-center gap-3 cursor-pointer" onClick={() => setActiveTab('chat')}>
+          <button type="button" className="flex items-center gap-3 text-left cursor-pointer" onClick={() => setActiveTab('subjects')}>
             <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-blue-600 to-cyan-400 p-0.5 flex items-center justify-center shadow-lg shadow-indigo-500/20">
               <div className="h-full w-full bg-slate-950 rounded-[10px] flex items-center justify-center">
                 <GraduationCap className="h-5 w-5 text-indigo-400" />
@@ -62,7 +62,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, examCou
                 Davi Chidem · Guilherme Matte · João
               </p>
             </div>
-          </div>
+          </button>
 
           {/* Nav Items */}
           <nav className="hidden lg:flex items-center gap-1">
@@ -73,6 +73,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, examCou
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
                   className={`relative flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
                     isActive
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 font-semibold'
@@ -122,6 +123,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeTab, setActiveTab, examCou
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
                 className={`whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium shrink-0 transition ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-sm'

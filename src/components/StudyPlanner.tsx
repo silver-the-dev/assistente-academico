@@ -15,50 +15,56 @@ import {
   ListChecks
 } from 'lucide-react';
 import { renderMarkdown } from '../utils/markdown';
-import { SUBJECTS } from '../data/fsgData';
+import { materialContext, type RegisteredSubject } from '../utils/subjectLibrary';
+import { MaterialPicker } from './MaterialPicker';
 import { createGoogleCalendarUrl, downloadIcsFile } from '../utils/calendarUtils';
 import { ExamEvent } from '../types/academic';
 import { academicToday, isAcademicDate } from '../utils/academicDates';
 import { readApi } from '../utils/api';
 
 interface StudyPlannerProps {
-  initialSubject?: string;
-  initialDate?: string;
+  subjects: RegisteredSubject[];
+  initialSelection: { subjectId: string; materialId: string; date: string };
+  onOpenSubjects: () => void;
   exams: ExamEvent[];
   onAddExams: (events: ExamEvent[]) => number;
   onNavigateToCalendar: () => void;
-  onNavigateToQuiz: (subject: string) => void;
+  onNavigateToQuiz: (subjectId: string, materialId: string) => void;
 }
 
 export const StudyPlanner: React.FC<StudyPlannerProps> = ({
-  initialSubject = 'Modelagem e Banco de Dados Relacional',
-  initialDate = '',
+  subjects,
+  initialSelection,
+  onOpenSubjects,
   exams,
   onAddExams,
   onNavigateToCalendar,
   onNavigateToQuiz,
 }) => {
-  const [selectedSubject, setSelectedSubject] = useState(initialSubject);
-  const [examDate, setExamDate] = useState(initialDate);
+  const [subjectId, setSubjectId] = useState(initialSelection.subjectId);
+  const [materialId, setMaterialId] = useState(initialSelection.materialId);
+  const [examDate, setExamDate] = useState(initialSelection.date);
   const [hoursPerDay, setHoursPerDay] = useState(2);
   const [difficulties, setDifficulties] = useState('');
-  const [currentLevel, setCurrentLevel] = useState('Intermediário');
   const [loading, setLoading] = useState(false);
   const [planResult, setPlanResult] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
-  const [planEvent, setPlanEvent] = useState<ExamEvent | null>(null);
+  const [planSource, setPlanSource] = useState<{ subjectId: string; materialId: string }>();
+  const [planEvent, setPlanEvent] = useState<ExamEvent>();
   const [sessions, setSessions] = useState<ExamEvent[]>([]);
   const [saved, setSaved] = useState(false);
   const today = academicToday();
 
-  const examPresets = exams.filter(({ date }) => date >= today).slice(0, 6);
-  const subjectOptions = [...new Set([...SUBJECTS.map((subject) => subject.name), ...exams.map((event) => event.subjectName), initialSubject])];
-  const subjectDetails = SUBJECTS.find((subject) => subject.name === selectedSubject);
+  const examPresets = exams.filter(({ date, type }) => date >= today && type !== 'Sessão de estudo').slice(0, 6);
+  const subject = subjects.find((item) => item.id === subjectId);
+  const material = subject?.materials.find((item) => item.id === materialId);
+  const validMaterial = material && (material.analysis.summary || material.analysis.topics.length);
 
   const handleGeneratePlan = async () => {
-    if (!selectedSubject || !isAcademicDate(examDate) || examDate < today) {
-      setError('Escolha uma data de prova ou entrega a partir de hoje.');
+    if (loading || !subject || !material || !validMaterial) return;
+    if (!isAcademicDate(examDate) || examDate < today) {
+      setError('Escolha uma data final a partir de hoje.');
       return;
     }
     setError('');
@@ -71,40 +77,29 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          subject: selectedSubject,
+          subject: subject.name,
           examDate,
           availableHoursPerDay: hoursPerDay,
+          materialContext: materialContext(material),
           difficulties,
-          currentLevel,
         }),
       });
 
       const data = await readApi<{ plan: string; sessions: Array<{ date: string; topic: string; activity: string; goal: string }> }>(response);
       setSessions(data.sessions.map(session => ({
         id: crypto.randomUUID(),
-        subjectId: subjectDetails?.id ?? 'material',
-        subjectName: selectedSubject,
+        subjectId: subject.id,
+        subjectName: subject.name,
         title: session.topic,
         type: 'Sessão de estudo',
         date: session.date,
         time: '',
         location: '',
         weight: '',
-        description: session.activity + '\nMeta: ' + session.goal,
+        description: session.activity + '\nMeta: ' + session.goal + '\nFonte: ' + material.name,
       })));
-      const scheduled = exams.find((event) => event.subjectName === selectedSubject && event.date === examDate);
-      setPlanEvent(scheduled ?? {
-        id: crypto.randomUUID(),
-        title: 'Avaliação ou entrega de ' + selectedSubject,
-        subjectId: subjectDetails?.id ?? 'material',
-        subjectName: selectedSubject,
-        type: 'Atividade',
-        date: examDate,
-        time: '',
-        location: '',
-        weight: '',
-        description: difficulties,
-      });
+      setPlanEvent(exams.find((event) => event.subjectName === subject.name && event.date === examDate && event.type !== 'Sessão de estudo'));
+      setPlanSource({ subjectId: subject.id, materialId: material.id });
       setPlanResult(data.plan);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao gerar plano.');
@@ -132,7 +127,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           Cronograma de Estudos em Tabela
         </h1>
         <p className="text-sm text-slate-400 mt-1 max-w-3xl">
-          Informe a disciplina e a data da sua prova. O agente do AI Studio calcula os dias restantes, distribui a ementa da FSG e monta uma tabela com metas diárias e exercícios práticos.
+          Selecione um PDF analisado e a data final. O Gemini monta sessões de estudo com base no conteúdo desse material.
         </p>
       </div>
 
@@ -146,7 +141,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             <button
               key={preset.id}
               onClick={() => {
-                setSelectedSubject(preset.subjectName);
+                const registered = subjects.find((item) => item.name === preset.subjectName);
+                if (registered?.id !== subjectId) {
+                  setSubjectId(registered?.id ?? '');
+                  setMaterialId('');
+                }
                 setExamDate(preset.date);
                 setDifficulties('');
               }}
@@ -167,38 +166,25 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             Parâmetros do Seu Estudo
           </h2>
 
-          {/* Subject Select */}
-          <div>
-            <label className="text-xs font-medium text-slate-300 block mb-1.5">
-              Disciplina de ADS (FSG)
-            </label>
-            <select
-              value={selectedSubject}
-              onChange={(e) => setSelectedSubject(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
-            >
-              {subjectOptions.map((subject) => <option key={subject}>{subject}</option>)}
-            </select>
-            {subjectDetails && <p className="text-[11px] text-slate-400 mt-1">
-              Responsável pelo material: <strong className="text-slate-300">{subjectDetails.responsible}</strong>
-            </p>}
-          </div>
+          <MaterialPicker subjects={subjects} subjectId={subjectId} materialId={materialId}
+            onSubjectChange={(id) => { setSubjectId(id); setMaterialId(''); }}
+            onMaterialChange={setMaterialId} onOpenSubjects={onOpenSubjects} disabled={loading} />
 
           {/* Exam Date */}
           <div>
             <label className="text-xs font-medium text-slate-300 block mb-1.5">
-              Data da Prova ou Entrega
+              Data final do cronograma
             </label>
             <input
               type="date"
-              aria-label="Data da prova ou entrega"
+              aria-label="Data final do cronograma"
               min={today}
               value={examDate}
               onChange={(e) => setExamDate(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
             />
             <p className="text-[11px] text-amber-400/90 mt-1">
-              * O agente não inventa datas; usa estritamente a data definida por você.
+              Use um prazo conhecido ou escolha até quando quer estudar.
             </p>
           </div>
 
@@ -235,6 +221,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             </label>
             <textarea
               rows={3}
+              maxLength={800}
               value={difficulties}
               onChange={(e) => setDifficulties(e.target.value)}
               placeholder="Ex: Não entendi direito a 3FN, tenho dificuldade com subqueries e transações..."
@@ -245,7 +232,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           {/* Generate Button */}
           <button
             onClick={handleGeneratePlan}
-            disabled={loading}
+            disabled={loading || !validMaterial || !isAcademicDate(examDate) || examDate < today}
             className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 disabled:opacity-50 text-white font-semibold text-sm shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
           >
             {loading ? (
@@ -265,7 +252,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         {/* Results Area (7 cols) */}
         <div className="lg:col-span-7 space-y-4">
           {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-          {planResult && planEvent ? (
+          {planResult && planSource ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
               {/* Header Actions */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -286,7 +273,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                     <span>{copied ? 'Copiado!' : 'Copiar'}</span>
                   </button>
 
-                  <a
+                  {planEvent && <a
                     href={createGoogleCalendarUrl(planEvent)}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -295,7 +282,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                     <Calendar className="h-3.5 w-3.5" />
                     <span>Abrir prazo no Google Agenda</span>
                     <ExternalLink className="h-3 w-3" />
-                  </a>
+                  </a>}
                 </div>
               </div>
 
@@ -310,11 +297,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               {/* Next Steps Buttons */}
               <div className="mt-6 pt-4 border-t border-slate-800/80 flex flex-wrap gap-2.5">
                 <button
-                  onClick={() => onNavigateToQuiz(planEvent.subjectName)}
+                  onClick={() => onNavigateToQuiz(planSource.subjectId, planSource.materialId)}
                   className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1.5 border border-slate-700 transition"
                 >
                   <ListChecks className="h-4 w-4 text-indigo-400" />
-                  <span>Fazer Simulado desta Matéria</span>
+                  <span>Gerar simulado deste PDF</span>
                 </button>
 
                 <button
@@ -351,11 +338,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 Seu cronograma em tabela aparecerá aqui
               </h3>
               <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                Selecione sua matéria e a data no painel ao lado para o agente de IA calcular a distribuição ideal de matérias e métodos de revisão ativa.
+                Selecione um PDF e defina a data final para receber as sessões sugeridas.
               </p>
               <div className="mt-4 flex items-center gap-2 text-xs text-indigo-400/80 font-medium bg-slate-900 px-3 py-1.5 rounded-lg border border-slate-800">
                 <Clock className="h-3.5 w-3.5" />
-                <span>Baseado na ementa oficial das 15 matérias de ADS</span>
+                <span>Sessões sugeridas a partir do PDF</span>
               </div>
             </div>
           )}

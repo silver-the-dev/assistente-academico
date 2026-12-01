@@ -10,10 +10,12 @@ Se estiver usando uma cópia local para desenvolvimento, instale as dependência
 
 ## Usar
 
-1. Abra **Google Agenda**, escolha um PDF de até 25 MB e selecione **Analisar PDF**. O Gemini retorna um resumo, tópicos e eventos identificados com a referência no material.
-2. Revise títulos e datas antes de selecionar **Salvar selecionados na agenda**. Para um item sem data completa, escolha uma data antes de salvar. Um item sem horário é salvo como evento de dia inteiro. Se o material trouxer apenas conteúdo de aula, use **Distribuir um tópico por dia** com uma data de início para criar sessões de estudo.
-3. A agenda fica salva no navegador. Para adicionar à sua conta Google, abra o link de cada evento e confirme na Google Agenda, ou importe o arquivo `.ics` exportado. Também é possível copiar o código de automação para o Google Apps Script.
-4. Em **Criar exercícios deste PDF**, selecione tópico, dificuldade e quantidade. O simulado usa o resumo e os tópicos identificados. Também é possível gerar exercícios por disciplina diretamente em **Simulados**.
-5. No **Planejador**, escolha a data da prova ou entrega. Revise a tabela proposta e use **Adicionar sessões à minha agenda** ou **Baixar sessões (.ics)** para exportar as atividades de estudo com as datas que aparecem na tabela.
+1. Abra **Matérias**, envie um PDF de aula de até 25 MB para cadastrar a disciplina identificada. Para nomeá-la você mesmo, use **Adicionar matéria** antes do envio. O Gemini retorna o resumo, os tópicos e os eventos ou atividades que encontrou no documento.
+2. Revise cada item antes de usar **Salvar selecionados na agenda**. Quando o PDF não traz uma data completa, confirme a data no formulário. Um item sem horário ocupa o dia inteiro.
+3. Em **Montar cronograma com Gemini**, indique a data final de estudo. Confira as sessões sugeridas e use **Adicionar sessões à minha agenda** ou **Baixar sessões (.ics)**. Para prazos já registrados na agenda, o Planejador pode usar a data existente.
+4. Selecione **Criar exercícios deste PDF** e escolha a quantidade e a dificuldade. Os exercícios e flashcards usam o resumo, os tópicos e os trechos extraídos da aula selecionada.
+5. Na **Google Agenda**, use o link do evento para confirmar na sua conta Google ou exporte um arquivo `.ics` para importar vários eventos.
+
+As matérias, os resultados da análise e os eventos da agenda ficam no navegador em que foram salvos. **Remover** apaga a matéria, suas análises e os eventos vinculados na agenda do aplicativo após confirmação.
 
 O PDF é enviado ao Gemini pelo servidor. Para arquivos acima de 14 MiB, o servidor usa a Files API e tenta apagar o arquivo temporário ao terminar a análise.

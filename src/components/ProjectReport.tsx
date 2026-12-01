@@ -13,7 +13,7 @@ import {
   Award,
   ChevronRight
 } from 'lucide-react';
-import { TEAM_MEMBERS, SUBJECTS } from '../data/fsgData';
+import { TEAM_MEMBERS } from '../data/fsgData';
 
 export const ProjectReport: React.FC = () => {
   const handlePrint = () => {
@@ -23,8 +23,8 @@ export const ProjectReport: React.FC = () => {
   const actionPlanSteps = [
     {
       step: '1. Divisão das Matérias',
-      action: 'Cada integrante pega 5 matérias de ADS da FSG e reúne os materiais (ementas, conteúdos, slides).',
-      result: '15 matérias cobertas, com materiais organizados em pastas e ementas estruturadas.',
+      action: 'O estudante cadastra a matéria ou envia o primeiro PDF da disciplina.',
+      result: 'Cada matéria reúne as análises dos PDFs enviados.',
       status: 'Concluído',
       responsible: 'Davi Chidem, Guilherme Matte e João',
     },
@@ -121,7 +121,6 @@ export const ProjectReport: React.FC = () => {
             <div key={m.id} className="bg-slate-950/70 border border-slate-850 p-3 rounded-xl">
               <span className="text-xs font-bold text-white block">{m.name}</span>
               <span className="text-[11px] text-indigo-400 block mb-1">{m.role}</span>
-              <span className="text-[10px] text-slate-400 block">{m.subjectsCount} matérias de ADS</span>
             </div>
           ))}
         </div>
@@ -134,7 +133,7 @@ export const ProjectReport: React.FC = () => {
           1. Objetivo do Projeto
         </h2>
         <p className="text-sm text-slate-300 leading-relaxed">
-          Criar um <strong>agente de IA no Google AI Studio</strong> que atue como assistente acadêmico para os alunos de Análise e Desenvolvimento de Sistemas (ADS) da FSG. O agente conhece em profundidade as matérias do curso, auxilia o estudante a estudar com metodologias ativas, organiza cronogramas de provas em tabelas estruturadas e garante que prazos e avaliações não sejam perdidos através de notificações no Google Agenda.
+          Criar um <strong>agente de IA no Google AI Studio</strong> que atue como assistente acadêmico para os alunos de Análise e Desenvolvimento de Sistemas (ADS) da FSG. O agente usa os PDFs das aulas, auxilia o estudante a estudar com metodologias ativas, organiza cronogramas de provas em tabelas estruturadas e permite exportar as atividades para a Google Agenda.
         </p>
       </section>
 
@@ -185,7 +184,7 @@ export const ProjectReport: React.FC = () => {
               </tr>
               <tr>
                 <td className="p-3 font-semibold text-white">Base de Conhecimento</td>
-                <td className="p-3">15 matérias de ADS divididas entre Davi, Guilherme e João cobrindo Algoritmos, Bancos de Dados, POO, Web, DevOps, Redes, IA e Segurança da Informação.</td>
+                <td className="p-3">Matérias cadastradas pelo estudante, resumos e trechos extraídos dos PDFs das aulas.</td>
               </tr>
               <tr>
                 <td className="p-3 font-semibold text-white">Prompts de Uso (Prompt Engineering)</td>
@@ -259,7 +258,7 @@ export const ProjectReport: React.FC = () => {
                 ))}
               </ul>
               <div className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
-                5 Matérias de ADS sob sua curadoria
+                Equipe do projeto
               </div>
             </div>
           ))}

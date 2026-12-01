@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Navbar, ActiveTab } from './components/Navbar';
 import { ChatTutor } from './components/ChatTutor';
 import { StudyPlanner } from './components/StudyPlanner';
 import { SimuladoEngine } from './components/SimuladoEngine';
 import { FlashcardsView } from './components/FlashcardsView';
 import { GoogleCalendarSync } from './components/GoogleCalendarSync';
-import { KnowledgeBase } from './components/KnowledgeBase';
+import { SubjectLibrary } from './components/SubjectLibrary';
+import { readSubjects, subjectKey, type RegisteredSubject, type StudyMaterial } from './utils/subjectLibrary';
 import { PromptEngineeringLab } from './components/PromptEngineeringLab';
 import { ProjectReport } from './components/ProjectReport';
 import { INITIAL_EXAMS } from './data/fsgData';
@@ -13,7 +14,7 @@ import { isAcademicDate, isAcademicTime } from './utils/academicDates';
 import { ExamEvent } from './types/academic';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('chat');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('subjects');
   const [exams, setExams] = useState<ExamEvent[]>(() => {
     try {
       const saved = localStorage.getItem('fsg_ads_exams');
@@ -21,6 +22,7 @@ export default function App() {
         const stored = JSON.parse(saved);
         if (Array.isArray(stored)) return stored.filter((event) => event &&
           !INITIAL_EXAMS.some((sample) => sample.id === event.id) &&
+          typeof event.subjectName === 'string' && typeof event.title === 'string' &&
           isAcademicDate(event.date) && (event.time === '' || isAcademicTime(event.time)));
       }
     } catch (e) {
@@ -29,25 +31,46 @@ export default function App() {
     return [];
   });
 
-  // Selected parameters for cross-tab transitions
-  const [plannerSubject, setPlannerSubject] = useState('Modelagem e Banco de Dados Relacional');
-  const [plannerDate, setPlannerDate] = useState('');
-  const [quizSubject, setQuizSubject] = useState('Modelagem e Banco de Dados Relacional');
-
-  const [quizMaterial, setQuizMaterial] = useState('');
-  const [chatPrompt, setChatPrompt] = useState('');
+  const [subjects, setSubjects] = useState(() => readSubjects(exams));
+  const [storageWarning, setStorageWarning] = useState(false);
+  const [plannerSelection, setPlannerSelection] = useState({ subjectId: '', materialId: '', date: '' });
+  const [quizSelection, setQuizSelection] = useState({ subjectId: '', materialId: '' });
 
   useEffect(() => {
     try {
       localStorage.setItem('fsg_ads_exams', JSON.stringify(exams));
-    } catch (e) {
-      // fallback
+      localStorage.setItem('academic_subjects', JSON.stringify(subjects));
+      setStorageWarning(false);
+    } catch {
+      setStorageWarning(true);
     }
-  }, [exams]);
+  }, [exams, subjects]);
+
+  function createSubject(rawName: string) {
+    const name = rawName.trim().replace(/\s+/g, ' ');
+    const existing = subjects.find((subject) => subjectKey(subject.name) === subjectKey(name));
+    if (existing) return existing;
+    const subject = { id: crypto.randomUUID(), name, materials: [] };
+    setSubjects((current) => [...current, subject]);
+    return subject;
+  }
+
+  function removeSubject(subject: RegisteredSubject) {
+    setSubjects((current) => current.filter((item) => item.id !== subject.id));
+    setExams((current) => current.filter((event) =>
+      event.subjectId !== subject.id && subjectKey(event.subjectName) !== subjectKey(subject.name)));
+    setPlannerSelection((current) => current.subjectId === subject.id ? { subjectId: '', materialId: '', date: '' } : current);
+    setQuizSelection((current) => current.subjectId === subject.id ? { subjectId: '', materialId: '' } : current);
+  }
+
+  function saveMaterial(subjectId: string, material: StudyMaterial) {
+    setSubjects((current) => current.map((subject) => subject.id === subjectId
+      ? { ...subject, materials: [...subject.materials, material] } : subject));
+  }
 
   const handleAddExams = (events: ExamEvent[]) => {
     const eventKey = (event: ExamEvent) => JSON.stringify([
-      event.title.trim().toLocaleLowerCase('pt-BR'), event.subjectName.trim().toLocaleLowerCase('pt-BR'),
+      event.title.trim().toLocaleLowerCase('pt-BR'), subjectKey(event.subjectName),
       event.date, event.time,
     ]);
     const existing = new Set(exams.map(eventKey));
@@ -61,17 +84,19 @@ export default function App() {
     return added.length;
   };
 
-  const handleOpenPlanner = (subject: string, date: string) => {
-    setPlannerSubject(subject);
-    setPlannerDate(date);
-    setActiveTab('planner');
-  };
+  function openSubjects() {
+    setActiveTab('subjects');
+  }
 
-  const handleOpenQuiz = (subject: string, materialContext = '') => {
-    setQuizSubject(subject);
-    setQuizMaterial(materialContext);
+  function openPlanner(subjectId: string, materialId: string, date = '') {
+    setPlannerSelection({ subjectId, materialId, date });
+    setActiveTab('planner');
+  }
+
+  function openQuiz(subjectId: string, materialId: string) {
+    setQuizSelection({ subjectId, materialId });
     setActiveTab('quiz');
-  };
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-600/30 selection:text-indigo-200">
@@ -82,56 +107,56 @@ export default function App() {
       />
 
       <main className="flex-1">
+        {storageWarning && <p role="alert" className="mx-auto max-w-6xl px-4 pt-4 text-sm text-amber-300">O navegador não conseguiu salvar as alterações. Os dados desta sessão podem se perder ao recarregar.</p>}
         {activeTab === 'chat' && (
           <ChatTutor
-            initialPrompt={chatPrompt}
-            clearInitialPrompt={() => setChatPrompt('')}
+            subjects={subjects}
             exams={exams}
-            onNavigateToCalendar={() => setActiveTab('calendar')}
+            onOpenSubjects={openSubjects}
           />
         )}
 
         {activeTab === 'planner' && (
           <StudyPlanner
-            initialSubject={plannerSubject}
-            initialDate={plannerDate}
+            subjects={subjects}
+            initialSelection={plannerSelection}
+            onOpenSubjects={openSubjects}
             onAddExams={handleAddExams}
             exams={exams}
             onNavigateToCalendar={() => setActiveTab('calendar')}
-            onNavigateToQuiz={handleOpenQuiz}
+            onNavigateToQuiz={openQuiz}
           />
         )}
 
         {activeTab === 'quiz' && (
           <SimuladoEngine
-            initialSubject={quizSubject}
-            materialContext={quizMaterial}
-            onClearMaterial={() => setQuizMaterial('')}
-            onNavigateToPlanner={(subject) => handleOpenPlanner(subject, '')}
+            subjects={subjects}
+            initialSelection={quizSelection}
+            onOpenSubjects={openSubjects}
+            onNavigateToPlanner={openPlanner}
           />
         )}
 
-        {activeTab === 'flashcards' && <FlashcardsView />}
+        {activeTab === 'flashcards' && <FlashcardsView subjects={subjects} onOpenSubjects={openSubjects} />}
 
-        <div hidden={activeTab !== 'calendar'}>
+        {activeTab === 'calendar' && (
           <GoogleCalendarSync
+            subjects={subjects}
             exams={exams}
             onAddExams={handleAddExams}
-            onQuizFromMaterial={handleOpenQuiz}
-            onNavigateToPlannerWithExam={handleOpenPlanner}
-          />
-        </div>
-
-        {activeTab === 'subjects' && (
-          <KnowledgeBase
-            onSelectSubjectForChat={(prompt) => {
-              setChatPrompt(prompt);
-              setActiveTab('chat');
+            onOpenSubjects={openSubjects}
+            onNavigateToPlannerWithExam={(name, date) => {
+              const subject = subjects.find((item) => subjectKey(item.name) === subjectKey(name));
+              openPlanner(subject?.id ?? '', subject?.materials.at(-1)?.id ?? '', date);
             }}
-            onSelectSubjectForPlanner={(subject) => handleOpenPlanner(subject, '')}
-            onSelectSubjectForQuiz={handleOpenQuiz}
           />
         )}
+
+        <div hidden={activeTab !== 'subjects'}>
+          <SubjectLibrary subjects={subjects} onCreate={createSubject}
+            onRemove={removeSubject} onSaveMaterial={saveMaterial} onImport={handleAddExams}
+            onQuiz={openQuiz} onPlan={openPlanner} />
+        </div>
 
         {activeTab === 'prompts' && <PromptEngineeringLab />}
 

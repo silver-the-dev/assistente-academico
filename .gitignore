@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+/id_ed25519-github
+/id_ed25519-github.pub

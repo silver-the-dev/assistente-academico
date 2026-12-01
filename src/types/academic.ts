@@ -104,6 +104,7 @@ export interface MaterialEvent {
 }
 
 export interface MaterialAnalysis {
+  passages?: Array<{ page: number; text: string }>;
   subject: string;
   summary: string;
   topics: string[];
